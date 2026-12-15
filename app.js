@@ -7,13 +7,13 @@
   'use strict';
   var C = window.APP_CONFIG || {};
   var S = window.Shoka, F = window.ShokaFormSample, BK = window.BumonBook, V = window.BumonView, X = window.YakuinXlsx;
-  var APP_BUILD = 'shoka-web-0.3.3'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
+  var APP_BUILD = 'shoka-web-0.4.0'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
   var SESSION_KEY = 'shoka-session-v1';
   var PUT_MAX = 40, PUT_MAX_CHARS = 3000000; // 1回で窓口に送る本数・字数（窓口の REC_MAX_PUT・REQUEST_MAX_CHARS の内側）
   var AREAS = ['首都圏', '北関東'];
   var WD = ['日', '月', '火', '水', '木', '金', '土'];
   var $ = function (id) { return document.getElementById(id); };
-  var st = { session: '', principal: null, book: null, idx: null, tpl: {}, ledger: new S.Ledger([]), ver: 0, planJans: new Set(), dept: null, planId: null, area: '', start: '', sheet: 0, hist: [], wired: false };
+  var st = { session: '', principal: null, book: null, idx: null, tpl: {}, ledger: new S.Ledger([]), ver: 0, planJans: new Set(), dept: null, planId: null, area: '', start: '', sheet: 0, hist: [], wired: false, pick: new Set() };
 
   // ---------- 小さな道具 ----------
   function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
@@ -312,6 +312,7 @@
     var s = st.hist.pop(); if (!s) return;
     Object.assign(st, { dept: s.dept, planId: s.planId, area: s.area, start: s.start, sheet: s.sheet });
     $('back').disabled = !st.hist.length; renderAll(); window.scrollTo(0, s.y);
+    if (s.guide) openGuide(s.guide); // ガイドから飛んだ所なら、ガイドの元の節へ
   }
   /** 商品のあるエリア（店の並びの順）。本はエリアごとに1冊 */
   function areasOf(p) {
@@ -446,18 +447,11 @@
     dom = { key: '', panes: {}, css: {} };
     var wrap = $('xlWrap'); wrap.innerHTML = msg ? '<p class="empty">' + esc(msg) + '</p>' : ''; wrap.hidden = !msg;
   }
-  function setSave(b) {
-    var ok = b && b.state === 'ok';
-    $('saveOne').disabled = !ok;
-    $('saveOne').textContent = ok ? 'この本を保存（' + st.area + plan().name + '）' : 'この本を保存';
-    var p = plan(); var two = p && p.id !== SHAN && areasOf(p).length > 1;
-    $('saveBoth').hidden = !two; $('saveBoth').disabled = !ok;
-  }
   function showBook(p) {
-    if (p.id === SHAN) { setSave(null); clearViewer('シャンメリーは、バイヤーの進捗リストと同じ形（日付が縦）で作ります。この形はこれから入れます。'); return; }
-    if (!st.area) { setSave(null); clearViewer('この商品群には、店に納める商品がありません。'); return; }
+    setOut();
+    if (p.id === SHAN) { clearViewer('シャンメリーは、バイヤーの進捗リストと同じ形（日付が縦）で作ります。この形はこれから入れます。'); return; }
+    if (!st.area) { clearViewer('この商品群には、店に納める商品がありません。'); return; }
     var b = getBook(p, st.area);
-    setSave(b);
     if (b.state === 'busy') {
       clearViewer(st.area + plan().name + 'の本を作っています…');
       b.promise.then(function () { var q = plan(); if (q && b.key === bookKey(q, st.area)) showBook(q); });
@@ -527,26 +521,99 @@
       .map(function (o) { return { o: o, sw: o.td.scrollWidth, cw: o.td.clientWidth }; });
     again.forEach(function (x) { var room = x.cw - CELL_PAD, need = x.sw - CELL_PAD; if (room > 0 && need > 0) x.o.td.style.fontSize = Math.max(5, Math.floor(x.o.fs * room / need * 10) / 10 - 0.2) + 'px'; });
   }
-  function download(r) {
-    var url = URL.createObjectURL(new Blob([r.bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
-    var a = document.createElement('a'); a.href = url; a.download = r.fileName; document.body.appendChild(a); a.click(); a.remove();
+  function download(bytes, name, type) {
+    var url = URL.createObjectURL(new Blob([bytes], { type: type }));
+    var a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
     setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
   }
-  function saveOne() {
-    var b = books.get(bookKey(plan(), st.area)); if (!b || b.state !== 'ok') return;
-    download(b.res); $('outMsg').textContent = '保存しました: ' + b.res.fileName;
+
+  // ---------- 出力（主＝選んでいる部門をすべて ZIP・選んで出力・端に全部門を一括。PO 2026-12-15） ----------
+  var XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  var exporting = false;
+  /** 出力できる本 [{ p, area }]（部門の順・エリアは店の並びの順）。シャンメリーは形がまだなので入れない */
+  function outBooks(keep) {
+    var list = [];
+    if (!st.book) return list;
+    st.book.plans.forEach(function (p) { if (p.id === SHAN || !keep(p)) return; areasOf(p).forEach(function (a) { list.push({ p: p, area: a }); }); });
+    return list;
   }
-  function saveBoth() {
-    var p = plan(); var as = areasOf(p);
-    $('outMsg').textContent = 'もう1つのエリアの本を作っています…';
-    var bs = as.map(function (a) { return getBook(p, a); });
-    Promise.all(bs.map(function (b) { return b.promise; })).then(function () {
-      var ng = bs.filter(function (b) { return b.state !== 'ok'; });
-      if (ng.length) { $('outMsg').textContent = '作れなかった本があります: ' + ng.map(function (b) { return b.err; }).join('・'); return; }
-      bs.forEach(function (b, k) { setTimeout(function () { download(b.res); }, k * 400); });
-      $('outMsg').textContent = '保存しました: ' + bs.map(function (b) { return b.res.fileName; }).join('・');
+  function setOut() {
+    var dept = outBooks(function (p) { return p.dept === st.dept; }), all = outBooks(function () { return true; });
+    $('outDept').textContent = st.dept ? st.dept + 'をすべて出力（ZIP・' + dept.length + '冊）' : 'この部門をすべて出力';
+    $('outDept').disabled = exporting || !dept.length;
+    $('outPick').disabled = exporting || !all.length;
+    $('outAll').textContent = '全部門を一括（ZIP・' + all.length + '冊）';
+    $('outAll').disabled = exporting || !all.length;
+    $('outPicked').disabled = exporting || !pickedList().length;
+  }
+  /** 本の Excel（見ている本は作ってある物を使う・ほかは Excel だけ作る＝画面に描く分は作らない）。日の列の始まりは、見ている商品群だけ選んだ日・ほかは初めの日 */
+  function bookRes(p, area) {
+    var start = p.id === st.planId ? st.start : '';
+    var b = books.get(st.ver + '|' + p.id + '|' + area + '|' + start);
+    if (b && b.state === 'ok') return Promise.resolve(b.res);
+    if (b && b.state === 'busy') return b.promise.then(function () { if (b.state !== 'ok') throw new Error(b.err); return b.res; });
+    return templateOf(area).then(function (tpl) { return F.build(st.book, p, st.ledger, { area: area, start: start || undefined, tpl: tpl }); });
+  }
+  async function exportBooks(list, zipBase) {
+    if (exporting || !list.length) return;
+    exporting = true; setOut(); $('outMsg').textContent = '';
+    var t0 = performance.now(), got = [], ng = [];
+    try {
+      for (var i = 0; i < list.length; i++) {
+        busy(true, '本を作っています ' + (i + 1) + ' / ' + list.length + '（' + list[i].area + list[i].p.name + '）');
+        await new Promise(function (r) { setTimeout(r, 0); }); // 数を出してから作る（止まって見せない）
+        try { got.push(await bookRes(list[i].p, list[i].area)); } catch (e) { ng.push(list[i].area + list[i].p.name + '：' + (e.message || e)); }
+      }
+      var ngText = ng.length ? '・作れなかった本 ' + ng.length + '冊（' + ng.join('／') + '）' : '';
+      if (!got.length) { $('outMsg').textContent = '作れませんでした' + ngText; return; }
+      var name;
+      if (list.length === 1) { name = got[0].fileName; download(got[0].bytes, name, XLSX_TYPE); }
+      else {
+        busy(true, 'ZIP にまとめています…');
+        var last = got.reduce(function (m, r) { return r.asOf && r.asOf > m ? r.asOf : m; }, '');
+        name = '消化率表 ' + zipBase + (last ? ' ' + Number(last.slice(5, 7)) + '月' + Number(last.slice(8, 10)) + '日まで' : '') + '.zip';
+        var zip = await window.YakuinZip.writeZip(got.map(function (r) { return { name: r.fileName, bytes: r.bytes }; }), { compress: false }); // xlsx は中が縮めてある＝縮め直さない
+        download(zip, name, 'application/zip');
+      }
+      $('outMsg').textContent = '保存しました: ' + name + (list.length > 1 ? '（' + got.length + '冊）' : '') + '・' + (Math.round(performance.now() - t0) / 1000).toFixed(1) + ' 秒' + ngText;
+    } finally { busy(false); exporting = false; setOut(); }
+  }
+  function outDept() { exportBooks(outBooks(function (p) { return p.dept === st.dept; }), st.dept); }
+  function outAll() { exportBooks(outBooks(function () { return true; }), '全部門'); }
+  // 選んで出力: 部門×商品群×エリアの升に印（開いたときは、見ている本に印）。押した釦のすぐ下に開く
+  function renderPick() {
+    var h = '<thead><tr><th>部門</th><th>商品群</th>' + AREAS.map(function (a) { return '<th class="c">' + esc(a) + '</th>'; }).join('') + '</tr></thead><tbody>';
+    st.book.depts.forEach(function (d) {
+      var ps = st.book.plans.filter(function (p) { return p.dept === d; });
+      var ks = outBooks(function (p) { return p.dept === d; }).map(function (x) { return x.p.id + '|' + x.area; });
+      var on = ks.length && ks.every(function (k) { return st.pick.has(k); });
+      ps.forEach(function (p, i) {
+        h += '<tr' + (d === st.dept ? ' class="cur"' : '') + '>';
+        if (i === 0) h += '<th scope="rowgroup" rowspan="' + ps.length + '"><label class="ck"><input type="checkbox" data-pdept="' + esc(d) + '"' + (on ? ' checked' : '') + (ks.length ? '' : ' disabled') + '> ' + esc(d) + '</label></th>';
+        h += '<td>' + esc(p.name) + '</td>';
+        var as = areasOf(p);
+        AREAS.forEach(function (a) {
+          var k = p.id + '|' + a;
+          if (p.id === SHAN) h += '<td class="c sub">これから</td>';
+          else if (as.indexOf(a) < 0) h += '<td class="c sub">—</td>';
+          else h += '<td class="c"><label class="ck"><input type="checkbox" data-pk="' + esc(k) + '" aria-label="' + esc(a + p.name) + '"' + (st.pick.has(k) ? ' checked' : '') + '></label></td>';
+        });
+        h += '</tr>';
+      });
     });
+    $('tPick').innerHTML = h + '</tbody>';
+    var n = pickedList().length;
+    $('outPicked').textContent = n ? '選んだ ' + n + '冊を出力（' + (n === 1 ? 'Excel' : 'ZIP') + '）' : '選んだ本を出力';
+    setOut();
   }
+  function openPick(open) {
+    var box = $('pickBox'); var o = open == null ? box.hidden : open;
+    if (o && !st.pick.size && plan() && plan().id !== SHAN && st.area) st.pick.add(plan().id + '|' + st.area);
+    box.hidden = !o; $('outPick').setAttribute('aria-expanded', String(o));
+    if (o) renderPick();
+  }
+  function pickedList() { return outBooks(function () { return true; }).filter(function (x) { return st.pick.has(x.p.id + '|' + x.area); }); } // 計画の本が替わって無くなった印は数えない
+  function outPicked() { var list = pickedList(); exportBooks(list, '選んだ' + list.length + '冊'); }
 
   // ---------- つなぐ ----------
   function wire() {
@@ -580,8 +647,17 @@
       var bk = books.get(bookKey(plan(), st.area)); if (bk && bk.state === 'ok') renderViewer(bk);
       var again = $('sheetTabs').querySelector('[data-sheet="' + st.sheet + '"]'); if (again) again.focus();
     });
-    $('saveOne').onclick = saveOne;
-    $('saveBoth').onclick = saveBoth;
+    $('outDept').onclick = outDept;
+    $('outAll').onclick = outAll;
+    $('outPick').onclick = function () { openPick(); };
+    $('pickClose').onclick = function () { openPick(false); $('outPick').focus(); };
+    $('outPicked').onclick = outPicked;
+    $('tPick').addEventListener('change', function (e) {
+      var c = e.target; var k = c.getAttribute('data-pk'), d = c.getAttribute('data-pdept');
+      if (k) { if (c.checked) st.pick.add(k); else st.pick.delete(k); }
+      if (d) outBooks(function (p) { return p.dept === d; }).forEach(function (x) { var kk = x.p.id + '|' + x.area; if (c.checked) st.pick.add(kk); else st.pick.delete(kk); });
+      renderPick();
+    });
     $('planTree').addEventListener('click', function (e) {
       var a = e.target.closest('[data-plan]'); if (!a) return; e.preventDefault();
       selectPlan(a.getAttribute('data-plan')); jumpTo('view'); closeSide();
@@ -591,13 +667,20 @@
     $('totop').onclick = function () { window.scrollTo(0, 0); };
     $('menu').onclick = function () { var s = $('side'); var o = !s.classList.contains('open'); s.classList.toggle('open', o); $('menu').setAttribute('aria-expanded', o); };
     window.addEventListener('scroll', spySide, { passive: true });
-    wireGuide();
   }
 
   function closeSide() { $('side').classList.remove('open'); $('menu').setAttribute('aria-expanded', 'false'); }
+  /** 画面のその場所へ（たたんである所は開く・左の目次は狭い画面なら引き出す・隠れている部品は、それを持つ段へ）。着いた所を光らせる */
   function jumpTo(id) {
     var el = $(id); if (!el) return;
-    window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 64);
+    if (el.tagName === 'DETAILS') el.open = true;
+    if (el.closest('#side')) {
+      var s = $('side'); if (getComputedStyle($('menu')).display !== 'none' && !s.classList.contains('open')) { s.classList.add('open'); $('menu').setAttribute('aria-expanded', 'true'); }
+      el.scrollIntoView({ block: 'nearest' });
+    } else {
+      if (el.closest('[hidden]') || !el.getClientRects().length) el = el.closest('section.screen') || el;
+      window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 64 - 8);
+    }
     el.classList.remove('lit'); void el.offsetWidth; el.classList.add('lit');
   }
   function spySide() {
@@ -605,32 +688,98 @@
     document.querySelectorAll('#tree > li > a').forEach(function (a) { a.setAttribute('aria-current', String(a.getAttribute('data-sec') === cur)); });
   }
 
-  // 利用ガイド（サイド目次＋本文の連動・この画面の所へ直接飛ぶ）
-  function wireGuide() {
-    var g = $('guide'); var body = $('guideBody'); var nav = $('guideNav'); var lastFocus = null;
-    var secs = Array.from(body.querySelectorAll('section'));
-    nav.innerHTML = secs.map(function (s) { return '<a href="#' + s.id + '" data-g="' + s.id + '">' + esc(s.querySelector('h3').textContent) + '</a>'; }).join('');
-    function spy() {
-      var top = body.getBoundingClientRect().top; var cur = secs[0].id;
-      secs.forEach(function (s) { if (s.getBoundingClientRect().top - top <= 24) cur = s.id; });
-      if (body.scrollTop + body.clientHeight >= body.scrollHeight - 2) cur = secs[secs.length - 1].id;
-      nav.querySelectorAll('a').forEach(function (a) { a.setAttribute('aria-current', String(a.getAttribute('data-g') === cur)); });
+  // ---------- 利用ガイド（本文は窓口から＝ログインした人だけ・決まったタグだけ残す・サイド目次と本文が連動・画面のその場所へ直接飛ぶ） ----------
+  // 行き先（tools/make_guide.py の GO と同じ・tests/test_guide.js が見比べる）。管理者だけの行き先は、管理者の節にしか無い（窓口が PO 以外に送らない）
+  var GUIDE_GO = ['drop', 'cov', 'allFiles', 'planTree', 'viewBar', 'start', 'concl', 'outTop', 'outPick', 'outAll', 'xlBar', 'xlWrap', 'admin', 'bookDrop', 'logDet'];
+  var GUIDE_ALLOW = { SECTION: ['id', 'data-role'], H3: [], P: ['class'], UL: ['class'], OL: [], LI: [], DL: ['class'], DT: [], DD: [], STRONG: [], B: [], BR: [], FIGURE: ['class'], BUTTON: ['type', 'data-go'], SPAN: ['class'],
+    svg: ['viewBox', 'role', 'aria-label'], rect: ['x', 'y', 'width', 'height', 'rx', 'class'], text: ['x', 'y', 'class'], path: ['d', 'class'], circle: ['cx', 'cy', 'r', 'class'] };
+  var SVGNS = 'http://www.w3.org/2000/svg';
+  function sanitizeGuide(html) {
+    var doc = new DOMParser().parseFromString('<div>' + String(html || '') + '</div>', 'text/html');
+    function clean(node, out) {
+      Array.prototype.forEach.call(node.childNodes, function (n) {
+        if (n.nodeType === 3) { out.appendChild(document.createTextNode(n.nodeValue)); return; }
+        if (n.nodeType !== 1) return;
+        var isSvg = n.namespaceURI === SVGNS; var name = isSvg ? n.localName : n.tagName; var allow = GUIDE_ALLOW[name];
+        if (!allow) { clean(n, out); return; } // 知らないタグは中の字だけ残す
+        var e = isSvg ? document.createElementNS(SVGNS, name) : document.createElement(name);
+        allow.forEach(function (a) {
+          if (!n.hasAttribute(a)) return; var v = n.getAttribute(a);
+          if (a === 'data-go' && GUIDE_GO.indexOf(v) < 0) return;
+          if (a === 'type' && v !== 'button') return;
+          if ((a === 'id' || a === 'class') && !/^[\w\- ]{1,60}$/.test(v)) return;
+          e.setAttribute(a, v);
+        });
+        clean(n, e); out.appendChild(e);
+      });
     }
-    body.addEventListener('scroll', spy, { passive: true });
-    nav.addEventListener('click', function (e) {
-      var a = e.target.closest('[data-g]'); if (!a) return; e.preventDefault();
-      var s = $(a.getAttribute('data-g')); body.scrollTop = body.scrollTop + (s.getBoundingClientRect().top - body.getBoundingClientRect().top) - 4;
-      nav.querySelectorAll('a').forEach(function (x) { x.setAttribute('aria-current', String(x === a)); });
+    var frag = document.createDocumentFragment();
+    clean(doc.body.firstChild, frag);
+    return frag;
+  }
+  var guide = { loadedFor: '', busy: false, lastFocus: null, from: '' };
+  function guideBody() { return $('guideBody'); }
+  function guideSecs() { return Array.prototype.slice.call(guideBody().querySelectorAll('section')); }
+  function guideSpy(force) {
+    var body = guideBody(); var top = body.getBoundingClientRect().top + 30; var secs = guideSecs(); var cur = typeof force === 'string' ? force : '';
+    if (!cur) secs.forEach(function (s) { if (s.getBoundingClientRect().top <= top) cur = s.id; });
+    if (!cur && secs[0]) cur = secs[0].id;
+    if (typeof force !== 'string' && secs.length && body.scrollTop + body.clientHeight >= body.scrollHeight - 2) { // いちばん下では、見えている最後の節
+      var bottom = body.getBoundingClientRect().bottom; secs.forEach(function (s) { if (s.getBoundingClientRect().top < bottom - 40) cur = s.id; });
+    }
+    $('guideNav').querySelectorAll('a').forEach(function (a) { a.setAttribute('aria-current', String(a.getAttribute('data-g') === cur)); });
+    return cur;
+  }
+  function guideScroll(id) {
+    var s = $(id); if (!s) return; var body = guideBody();
+    body.scrollTop = body.scrollTop + s.getBoundingClientRect().top - body.getBoundingClientRect().top - 8; guideSpy(id);
+  }
+  async function loadGuide() {
+    var body = guideBody(); var who = st.principal ? st.principal.email + '|' + st.principal.role : '';
+    if (!who) { body.innerHTML = '<p class="gwait">ログインすると、利用ガイドが開きます。</p>'; $('guideNav').innerHTML = ''; return false; }
+    if (guide.loadedFor === who || guide.busy) return true;
+    guide.busy = true; body.innerHTML = '<p class="gwait">利用ガイドを読んでいます…</p>'; $('guideNav').innerHTML = '';
+    try {
+      var d = await callGAS('getGuide', {});
+      body.innerHTML = ''; body.appendChild(sanitizeGuide(d.html));
+      if (d.title) $('g-title').textContent = d.title;
+      $('guideNav').innerHTML = guideSecs().map(function (s) { var h = s.querySelector('h3'); return h ? '<a href="#' + esc(s.id) + '" data-g="' + esc(s.id) + '">' + esc(h.textContent) + '</a>' : ''; }).join('');
+      guide.loadedFor = who; guideSpy(); return true;
+    } catch (e) {
+      body.innerHTML = '<p class="gwait">利用ガイドを開けませんでした: ' + esc(e.message || e) + '</p><p><button type="button" class="btn sm" id="guideRetry">もう一度</button></p>';
+      return false;
+    } finally { guide.busy = false; }
+  }
+  async function openGuide(secId) {
+    guide.lastFocus = document.activeElement; $('guide').hidden = false; $('guideBack').hidden = true; $('guideClose').focus();
+    var ok = await loadGuide();
+    if (ok && secId) guideScroll(secId); else guideSpy();
+  }
+  function closeGuide() { $('guide').hidden = true; if (guide.lastFocus && guide.lastFocus.focus) guide.lastFocus.focus(); }
+  /** ガイドから画面のその場所へ。戻り＝上の帯の「利用ガイドに戻る」と「ひとつ前に戻る」（どちらもガイドの元の節へ） */
+  function guideGo(target) {
+    guide.from = guideSpy();
+    st.hist.push(Object.assign(snapshot(), { guide: guide.from })); if (st.hist.length > 50) st.hist.shift(); $('back').disabled = false;
+    closeGuide(); jumpTo(target); $('guideBack').hidden = false;
+  }
+  function wireGuide() {
+    var g = $('guide');
+    $('guideBtn').onclick = function () { openGuide(); };
+    $('guideBack').onclick = function () { openGuide(guide.from); };
+    $('guideClose').onclick = closeGuide;
+    $('guideNav').addEventListener('click', function (e) { var a = e.target.closest('[data-g]'); if (!a) return; e.preventDefault(); guideScroll(a.getAttribute('data-g')); });
+    guideBody().addEventListener('scroll', function () { guideSpy(); }, { passive: true });
+    g.addEventListener('click', function (e) {
+      if (e.target === g) { closeGuide(); return; }
+      var b = e.target.closest('[data-go]'); if (b) { guideGo(b.getAttribute('data-go')); return; }
+      if (e.target.closest('#guideRetry')) loadGuide().then(function () { guideSpy(); });
     });
-    function close() { g.hidden = true; if (lastFocus) lastFocus.focus(); }
-    $('guideBtn').onclick = function () { lastFocus = document.activeElement; g.hidden = false; spy(); $('guideClose').focus(); };
-    $('guideClose').onclick = close;
-    g.addEventListener('click', function (e) { if (e.target === g) close(); var b = e.target.closest('[data-go]'); if (b) { close(); jumpTo(b.getAttribute('data-go')); } });
-    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !g.hidden) close(); });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !g.hidden) closeGuide(); });
   }
 
 
   $('logout').onclick = logout;
   $('appVer').textContent = '版 ' + APP_BUILD; // 公開した版を画面で確かめる所（コピー台の合格の条件）
+  wireGuide(); // ログインの前でも開ける（本文はログインした人にだけ窓口が返す）
   resume();
 })();

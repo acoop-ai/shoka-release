@@ -7,7 +7,7 @@
 <meta name="referrer" content="no-referrer">
 <title>年末商品の消化率表</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="styles.css?v=0.3.3">
+<link rel="stylesheet" href="styles.css?v=0.4.0">
 </head>
 <body>
 <header class="top" role="banner">
@@ -21,6 +21,7 @@
     <span class="asof" id="asofTop"></span>
     <span class="who" id="who"></span>
     <button type="button" class="hb" id="logout" hidden>ログアウト</button>
+    <button type="button" class="hb gback" id="guideBack" hidden title="利用ガイドの元の所へ戻る">← <span class="long">利用ガイドに</span>戻る</button>
     <button type="button" class="hb" id="guideBtn" aria-haspopup="dialog" aria-label="？ 利用ガイド" title="利用ガイド">？ <span class="long">利用ガイド</span></button>
   </div>
 </header>
@@ -29,7 +30,7 @@
   <h2>画面</h2>
   <ol id="tree">
     <li><a href="#intake" data-sec="intake"><span>1 実績を入れる</span><span class="cnt" id="cnt-files">0</span></a></li>
-    <li><a href="#view" data-sec="view"><span>2 確かめて保存する</span></a>
+    <li><a href="#view" data-sec="view"><span>2 確かめて出力する</span></a>
       <ol class="sub" id="planTree"></ol>
     </li>
     <li class="po-only" hidden><a href="#admin" data-sec="admin"><span>3 管理</span></a></li>
@@ -62,8 +63,8 @@
   </section>
 
   <section class="screen" id="view" aria-labelledby="h-view">
-    <h2 id="h-view"><span class="no">2</span>できあがりを確かめて保存する <span class="lead1">見本の形の Excel（計算は式のまま）</span></h2>
-    <div class="bar" role="group" aria-label="作る本">
+    <h2 id="h-view"><span class="no">2</span>できあがりを確かめて出力する <span class="lead1">見本の形の Excel（計算は式のまま）</span></h2>
+    <div class="bar" id="viewBar" role="group" aria-label="作る本">
       <div class="tg"><span class="tl">部門</span><div class="seg" id="deptTabs" role="group" aria-label="部門"></div></div>
       <div class="tg"><span class="tl">商品群</span><div class="seg" id="planTabs" role="group" aria-label="商品群"></div></div>
       <div class="tg"><span class="tl">エリア</span><div class="seg" id="areaTabs" role="group" aria-label="エリア"></div></div>
@@ -71,10 +72,17 @@
     </div>
     <h3 class="concl" id="concl"></h3>
     <div id="notes"></div>
-    <div class="outtop">
-      <button type="button" class="btn main" id="saveOne" disabled>この本を保存</button>
-      <button type="button" class="btn" id="saveBoth" hidden disabled>2エリアとも保存</button>
+    <div class="outtop" id="outTop">
+      <span class="hlm">出力はこちらから</span>
+      <button type="button" class="btn main" id="outDept" disabled>この部門をすべて出力</button>
+      <button type="button" class="btn" id="outPick" aria-expanded="false" aria-controls="pickBox" disabled>選んで出力</button>
       <span class="msg" id="outMsg" aria-live="polite"></span>
+      <button type="button" class="btn sm edge" id="outAll" disabled>全部門を一括</button>
+    </div>
+    <div class="pickbox" id="pickBox" hidden>
+      <p class="pickhead"><b>出力する本を選ぶ</b><span>1冊なら Excel・2冊からは ZIP にまとめます</span></p>
+      <div class="tbl fit"><table class="t pick" id="tPick"></table></div>
+      <div class="pickfoot"><button type="button" class="btn main" id="outPicked" disabled>選んだ本を出力</button><button type="button" class="btn" id="pickClose">閉じる</button></div>
     </div>
     <p class="xlcap" id="xlCap" hidden></p>
     <div class="xlbar" id="xlBar" hidden>
@@ -114,60 +122,26 @@
 
 <div class="guide" id="guide" role="dialog" aria-modal="true" aria-labelledby="g-title" hidden>
   <div class="gbox">
-    <div class="ghead"><h2 id="g-title">消化率表利用ガイド</h2><button type="button" class="btn sm" id="guideClose">閉じる</button></div>
+    <div class="ghead"><h2 id="g-title">年末商品の消化率表利用ガイド</h2><button type="button" class="btn sm" id="guideClose">閉じる</button></div>
     <div class="gin">
       <nav class="gnav" id="guideNav" aria-label="利用ガイドの目次"></nav>
       <div class="gbody" id="guideBody" tabindex="0">
-        <section id="g1"><h3>流れ</h3>
-          <ol class="flow">
-            <li><b>1 実績を入れる</b><span>単品別店舗別実績をドラッグ</span></li>
-            <li><b>2 部門・商品群・エリアを選ぶ</b><span>左の目次か表の上の札</span></li>
-            <li><b>3 Excel で確かめて保存</b><span>シートのタブ＝エリア計と店ごと</span></li>
-          </ol>
-        </section>
-        <section id="g2"><h3>実績を入れる</h3>
-          <ul>
-            <li>1日分ずつ取った単品別店舗別実績を、何本でも入れられます。同じ物を何回入れても1回分です。</li>
-            <li>入れた実績は、使う人みんなで同じ物を見ます（入れるのはだれでも・外すのは管理者だけ）。計画の商品の分だけを残します。</li>
-            <li>同じ日の物が2本あるときは、処理日時の新しい方を使います（行に「入れ替えた」と出ます）。</li>
-            <li>その日の「単品指定」にあって行が無い商品は、その日は売れていない（0）として数えます。</li>
-          </ul>
-          <button type="button" class="btn sm" data-go="intake">この画面を開く</button>
-        </section>
-        <section id="g3"><h3>確かめて保存する</h3>
-          <ul>
-            <li>画面の表は、保存する Excel と同じ中身です（見本と同じ形・合計・消化率・残数は式）。</li>
-            <li>シートは エリア計 と 店ごと。エリア計は店のシートの足し上げです。</li>
-            <li>日の列の始まりより前の分は、左の1列（まとめ）に入ります。</li>
-          </ul>
-          <button type="button" class="btn sm" data-go="view">この画面を開く</button>
-        </section>
-        <section id="g4"><h3>言葉</h3>
-          <dl class="gterm">
-            <dt>消化率</dt><dd>売れた数の累計 ÷ 計画の数（納品数＝在庫とみなす）。売れた数は、店に初めて納めた日から数えます</dd>
-            <dt>仕入れ先行</dt><dd>残数（計画の数 − 売れた数）がマイナス＝送り込みより前に仕入れを起こしていた、と判定</dd>
-            <dt>前年同日の消化率</dt><dd>前年の同じ日までの売れた数 ÷ 前年の計画（表の右の列・前年の計画がある商品群だけ）</dd>
-            <dt>差(pt)</dt><dd>今年の消化率 − 前年同日の消化率（青＝前年より進んでいる・赤＝遅れている）</dd>
-            <dt>空いた日の升</dt><dd>その日の実績がまだ入っていない（入っていて売れていない日は 0）</dd>
-            <dt>空いた行</dt><dd>閉店・取扱なしの店（計画表の塗り）</dd>
-          </dl>
-        </section>
-        <p class="ai-note">生成物の作成にAIを利用しています。</p>
+        <p class="gwait" id="guideWait">ログインすると、利用ガイドが開きます。</p>
       </div>
     </div>
   </div>
 </div>
 
-<script src="vendor/zip.js?v=0.3.3"></script>
-<script src="vendor/xlsx.js?v=0.3.3"></script>
-<script src="vendor/formula.js?v=0.3.3"></script>
-<script src="vendor/book.js?v=0.3.3"></script>
-<script src="vendor/view.js?v=0.3.3"></script>
-<script src="engine/sellthrough.js?v=0.3.3"></script>
-<script src="engine/xl_calc.js?v=0.3.3"></script>
-<script src="engine/xl_pack.js?v=0.3.3"></script>
-<script src="engine/form_sample.js?v=0.3.3"></script>
-<script src="config.js?v=0.3.3"></script>
-<script src="app.js?v=0.3.3"></script>
+<script src="vendor/zip.js?v=0.4.0"></script>
+<script src="vendor/xlsx.js?v=0.4.0"></script>
+<script src="vendor/formula.js?v=0.4.0"></script>
+<script src="vendor/book.js?v=0.4.0"></script>
+<script src="vendor/view.js?v=0.4.0"></script>
+<script src="engine/sellthrough.js?v=0.4.0"></script>
+<script src="engine/xl_calc.js?v=0.4.0"></script>
+<script src="engine/xl_pack.js?v=0.4.0"></script>
+<script src="engine/form_sample.js?v=0.4.0"></script>
+<script src="config.js?v=0.4.0"></script>
+<script src="app.js?v=0.4.0"></script>
 </body>
 </html>
