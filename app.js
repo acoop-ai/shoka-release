@@ -7,7 +7,7 @@
   'use strict';
   var C = window.APP_CONFIG || {};
   var S = window.Shoka, F = window.ShokaFormSample, BK = window.BumonBook, V = window.BumonView, X = window.YakuinXlsx;
-  var APP_BUILD = 'shoka-web-0.3.0'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
+  var APP_BUILD = 'shoka-web-0.3.1'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
   var SESSION_KEY = 'shoka-session-v1';
   var PUT_MAX = 40, PUT_MAX_CHARS = 3000000; // 1回で窓口に送る本数・字数（窓口の REC_MAX_PUT・REQUEST_MAX_CHARS の内側）
   var AREAS = ['首都圏', '北関東'];
@@ -124,6 +124,8 @@
     st.planInfo = ws.planInfo || null;
     st.missing = Array.isArray(ws.missing) ? ws.missing : [];
     if (isPO()) renderAdmin();
+    // 釦とドラッグは、計画の本が無いときもつなぐ（最初の日は「3 管理」で計画の本を入れるため・0.3.1）
+    if (!st.wired) { wire(); st.wired = true; }
     if (!st.book) {
       $('concl').textContent = isPO() ? '計画の本がまだ入っていません。下の「3 管理」で計画の本（JSON）とひな形を入れてください。' : '準備中です（計画の本がまだ入っていません）。';
       $('main').classList.add('noplan');
@@ -139,7 +141,6 @@
       var first = st.book.plans.find(function (p) { return p.dept === st.dept; });
       st.planId = first ? first.id : null;
     }
-    if (!st.wired) { wire(); st.wired = true; }
     renderIntake();
     renderAll();
   }
