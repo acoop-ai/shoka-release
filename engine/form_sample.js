@@ -1,0 +1,414 @@
+// おせち・そばの見本（3-1・3-2）と同じ形の消化率表（xlsx）を作る部品（外の部品なし・ブラウザと Node で同じ）。
+//   書式（字・罫線・塗り・行の高さ・列の幅・結合・印刷・固定）は、見本から作ったひな形（template/おせち形_ひな形.xlsx）の行を写す。
+//   計算で出せる所は式（合計・消化率・残数・小計・エリア計＝店のシートの足し上げ）。式の答えも入れる（開いた直後から数が見える）。
+//   店のシートに入れる値: 計画（納品数の合計）・日ごとの売れた数と金額（店に初めて納める日から・入っていない日は空）。
+//   見本の欄外（印刷の範囲の外）にあったカテゴリ別の合計の別表は作らない（PO 2026-12-14「不要なので削除してよい」）。代わりに一覧の終わりに部門の合計の行。
+//   前年（前年の計画がある商品群だけ）: 残数の右に 前年同日の消化率・差（pt）と、その元の 前年の計画・前年同日までの売れた数（PO 2026-12-15）。
+//   名前・規格・メーカーが列に入らないときは、少しなら縮小・長ければ改行して行を高くする（PO 2026-12-15「見切れを無くす」）。
+//   書き出す字の注記（D の金額の行）は、バイヤーの注記だけ（計画表を読んだときの確かめの印は出さない）。
+//   閉店・取扱なしの店×商品は空ける（削らない）。日の列の数は、選んだ始まりの日〜販売の終わり（見本は 8 列）。始まりより前は「まとめ」の1列。
+(function (root) {
+  'use strict';
+  var isNode = typeof module !== 'undefined' && module.exports;
+  var Zip = isNode ? require('../vendor/zip.js') : root.YakuinZip;
+  var S = isNode ? require('./sellthrough.js') : root.Shoka;
+  var P = isNode ? require('./xl_pack.js') : root.ShokaPack;
+  var C = isNode ? require('./xl_calc.js') : root.ShokaCalc;
+
+  // ひな形（見本）の行番号
+  var T = {
+    title1: 1, title2: 2, gap3: 3, list: 4, cat1Title: 5, cat1Head: 6,
+    itemQ: 9, itemA: 10, subQ: 51, subA: 52, catGap: 53, catTitle: 54, catHead: 55, lastGap: 253
+  };
+  var PAGE_ROWS = 47; // 1枚に入る行（見本の改ページと同じ見当）
+  var PAGE_PT = PAGE_ROWS * 24; // 名前を改行して高くした行も数える
+  function rangeOf(a, b) { var out = []; for (var i = a; i <= b; i++) out.push(i); return out; }
+  var cn = P.colName;
+
+  function clean(x) { return String(x || '').replace(/\s+x14ac:[A-Za-z]+="[^"]*"/g, ''); }
+
+  /** ひな形を読む → { styles, theme, area, store }（シートごとに 行→{attrs, cells: 列→書式}・列の幅・頭と尻の設定） */
+  async function loadTemplate(bytes) {
+    var zip = Zip.openZip(bytes);
+    var td = new TextDecoder();
+    var text = async function (n) { return td.decode(await zip.bytes(n)); };
+    function sheet(xml) {
+      var i = xml.indexOf('<sheetData>'), j = xml.indexOf('</sheetData>');
+      var rows = new Map(); var re = /<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g; var m;
+      var body = xml.slice(i + 11, j);
+      while ((m = re.exec(body))) {
+        var r = Number(/\br="(\d+)"/.exec(m[1])[1]);
+        var attrs = clean(m[1]).replace(/\s*\br="\d+"/, '').replace(/\s*\bspans="[^"]*"/, '');
+        var cells = new Map(); var rc = /<c r="([A-Z]+)\d+"(?: s="(\d+)")?\/>/g; var mc;
+        while ((mc = rc.exec(m[2] || ''))) cells.set(colIndex(mc[1]), mc[2] === undefined ? undefined : Number(mc[2]));
+        rows.set(r, { attrs: attrs ? ' ' + attrs.trim() : '', cells: cells });
+      }
+      var cols = []; var rcol = /<col\b([^>]*?)\/>/g; var mcol;
+      var colsXml = (/<cols>([\s\S]*?)<\/cols>/.exec(xml) || [])[1] || '';
+      while ((mcol = rcol.exec(colsXml))) {
+        var a = mcol[1];
+        cols.push({ min: Number(/min="(\d+)"/.exec(a)[1]), max: Number(/max="(\d+)"/.exec(a)[1]), attrs: a.replace(/\s*\b(min|max)="\d+"/g, '').trim() });
+      }
+      var pick = function (re2) { var x = re2.exec(xml); return x ? clean(x[0]) : ''; };
+      return {
+        rows: rows, cols: cols,
+        sheetPr: pick(/<sheetPr\b[\s\S]*?<\/sheetPr>|<sheetPr\b[^>]*\/>/),
+        sheetFormatPr: pick(/<sheetFormatPr\b[^>]*\/>/),
+        phoneticPr: pick(/<phoneticPr\b[^>]*\/>/), printOptions: pick(/<printOptions\b[^>]*\/>/),
+        pageMargins: pick(/<pageMargins\b[^>]*\/>/), pageSetup: pick(/<pageSetup\b[^>]*\/>/)
+      };
+    }
+    return {
+      styles: await text('xl/styles.xml'), theme: await text('xl/theme/theme1.xml'),
+      area: sheet(await text('xl/worksheets/sheet1.xml')), store: sheet(await text('xl/worksheets/sheet2.xml'))
+    };
+  }
+  /** ＭＳ Ｐ明朝の字の幅（em）の見積もり（ブラウザで全部の字を測った平均・2026-12-15） */
+  var NARROW = '（）「」【】〈〉『』［］｛｝、。・’”';
+  function emOf(text) {
+    var w = 0;
+    for (var ch of String(text || '')) {
+      var c = ch.codePointAt(0);
+      if (c < 0x80) w += /[0-9]/.test(ch) ? 0.5 : /[A-Z]/.test(ch) ? 0.65 : /[a-z]/.test(ch) ? 0.45 : ch === ' ' ? 0.31 : 0.42;
+      else if (c >= 0xff61 && c <= 0xff9f) w += 0.55;
+      else if (c >= 0x3040 && c <= 0x309f) w += 0.9;
+      else if (c >= 0x30a0 && c <= 0x30ff) w += 0.86;
+      else if (c >= 0xff10 && c <= 0xff19) w += 0.63;
+      else if ((c >= 0xff21 && c <= 0xff3a) || (c >= 0xff41 && c <= 0xff5a)) w += 0.68;
+      else if (NARROW.indexOf(ch) >= 0) w += 0.5;
+      else if (ch === '　' || ch === '．') w += 0.66;
+      else w += 1;
+    }
+    return w;
+  }
+  /** 書式（styles.xml）に、元の書式の配置・表示形式だけ替えた物を足す。本ごとに作る（ひな形は替えない） */
+  function Styles(xml) {
+    var cx = /<cellXfs count="(\d+)">([\s\S]*?)<\/cellXfs>/.exec(xml);
+    var xfs = cx[2].match(/<xf\b[^>]*\/>|<xf\b[^>]*>[\s\S]*?<\/xf>/g);
+    var fonts = /<fonts\b[^>]*>([\s\S]*?)<\/fonts>/.exec(xml)[1].match(/<font\b[^>]*\/>|<font\b[^>]*>[\s\S]*?<\/font>/g);
+    var added = [], fmts = [], cache = new Map(), fmtId = new Map(), nextFmt = 300;
+    function fontPt(s) { var x = xfs[s] || xfs[0]; var f = fonts[Number((/fontId="(\d+)"/.exec(x) || [0, 0])[1])] || ''; return Number((/<sz val="([\d.]+)"/.exec(f) || [0, 11])[1]); }
+    function fmt(code) { if (!fmtId.has(code)) { fmtId.set(code, nextFmt); fmts.push('<numFmt numFmtId="' + nextFmt + '" formatCode="' + code.replace(/&/g, '&amp;').replace(/"/g, '&quot;') + '"/>'); nextFmt++; } return fmtId.get(code); }
+    /** opt: { wrap, shrink, vcenter, fmt（表示形式の字） } → 新しい書式の番号 */
+    function variant(s, opt) {
+      s = s || 0; var key = s + '|' + JSON.stringify(opt); if (cache.has(key)) return cache.get(key);
+      var x = xfs[s] || xfs[0];
+      var head = /^<xf\b([^>]*?)\/?>/.exec(x)[1];
+      var al = /<alignment\b([^>]*?)\/>/.exec(x); var aa = al ? al[1] : '';
+      var rest = x.replace(/^<xf\b[^>]*?\/?>/, '').replace(/<\/xf>$/, '').replace(/<alignment\b[^>]*?\/>/, '');
+      aa = aa.replace(/\s*\b(wrapText|shrinkToFit)="[^"]*"/g, '');
+      if (opt.vcenter) aa = aa.replace(/\s*\bvertical="[^"]*"/, '') + ' vertical="center"';
+      if (opt.left) aa = aa.replace(/\s*\bhorizontal="[^"]*"/, '') + ' horizontal="left"';
+      if (opt.wrap) aa += ' wrapText="1"';
+      if (opt.shrink) aa += ' shrinkToFit="1"';
+      head = head.replace(/\s*\bapplyAlignment="[^"]*"/, '') + ' applyAlignment="1"';
+      if (opt.fmt) head = head.replace(/\bnumFmtId="\d+"/, 'numFmtId="' + fmt(opt.fmt) + '"').replace(/\s*\bapplyNumberFormat="[^"]*"/, '') + ' applyNumberFormat="1"';
+      var nx = '<xf' + head + '>' + (aa.trim() ? '<alignment ' + aa.trim() + '/>' : '') + rest + '</xf>';
+      var id = xfs.length + added.length; added.push(nx); cache.set(key, id); return id;
+    }
+    function out() {
+      var y = xml.replace(cx[0], '<cellXfs count="' + (xfs.length + added.length) + '">' + cx[2] + added.join('') + '</cellXfs>');
+      if (fmts.length) {
+        var nf = /<numFmts count="(\d+)">([\s\S]*?)<\/numFmts>/.exec(y);
+        y = nf ? y.replace(nf[0], '<numFmts count="' + (Number(nf[1]) + fmts.length) + '">' + nf[2] + fmts.join('') + '</numFmts>')
+          : y.replace(/(<styleSheet\b[^>]*>)/, '$1<numFmts count="' + fmts.length + '">' + fmts.join('') + '</numFmts>');
+      }
+      return y;
+    }
+    return { fontPt: fontPt, variant: variant, xml: out };
+  }
+  /** 字の注記（D の金額の行）: 計画表を読んだときの確かめの印は外し、バイヤーの注記だけ残す */
+  function noteOf(status) {
+    return String(status || '').split(/[；／]/).map(function (x) { return x.trim(); })
+      .filter(function (x) { return x && !/塗り|要確認|数量確定（ファイル名）|数量決定（シート名|数が文字で入力|店の見出し|入数が計画/.test(x); }).join('　');
+  }
+  function colIndex(s) { var n = 0; for (var i = 0; i < s.length; i++) n = n * 26 + (s.charCodeAt(i) - 64); return n; }
+
+  /** 作る列 g（日の列が k 本）→ ひな形の列（見本は日が 8 本） */
+  function tplCol(g, k) {
+    if (g <= 13) return g;
+    if (g < 14 + k) { var i = g - 14; return i === 0 ? 14 : (i === k - 1 ? 21 : 15); }
+    if (g <= 23 + k) return g - k + 8;
+    if (g < 24 + 2 * k) { var j = g - 24 - k; return j === 0 ? 32 : (j === k - 1 ? 39 : 33); }
+    return g - 2 * k + 16;
+  }
+  function md(iso) { return Number(iso.slice(5, 7)) + '/' + Number(iso.slice(8, 10)); }
+  function rangeLabel(ds, next) { // next＝日の列の最初の日（同じ月なら見本と同じ「18-23」・違う月なら「11/1-11/30」）
+    if (!ds.length) return '';
+    var a = ds[0], b = ds[ds.length - 1];
+    if (a.slice(5, 7) === b.slice(5, 7) && (!next || next.slice(5, 7) === a.slice(5, 7))) return Number(a.slice(8, 10)) + '-' + Number(b.slice(8, 10)); // 見本の「18-23」
+    return md(a) + '-' + md(b);
+  }
+
+  /** 店×商品×列の数を集める（画面と同じ決まり: 店に初めて納める日から・まだの日は空） */
+  function gather(planBook, plan, ledger, opts) {
+    var v = S.buildView(planBook, plan, ledger, { area: opts.area, start: opts.start });
+    var mDays = v.before ? v.cols[0] : [];
+    var days = (v.before ? v.cols.slice(1) : v.cols).map(function (x) { return x[0]; });
+    var colsDays = [mDays].concat(days.map(function (d) { return [d]; }));
+    var storeBy = new Map(planBook.stores.map(function (s) { return [String(s.code), s]; }));
+    var codes = plan.stores.filter(function (c) { var s = storeBy.get(c); return s && s.area === opts.area; })
+      .sort(function (a, b) { return storeBy.get(a).order - storeBy.get(b).order; });
+    var codeSet = new Set(codes);
+    var items = plan.items.filter(function (it) {
+      if (it.areas && it.areas.indexOf(opts.area) >= 0) return true;
+      return Object.keys(it.deliv || {}).some(function (c) { return codeSet.has(c); });
+    });
+    var cats = plan.categories.map(function (c) { return { name: c, items: items.filter(function (it) { return it.category === c; }) }; })
+      .filter(function (c) { return c.items.length; });
+    var asOf = v.asOf;
+    var ly = (plan.lastyear && plan.lastyear.plan) || {};
+    var hasLy = Object.keys(ly).length > 0; // 前年の計画がある商品群だけ、前年の列を出す
+    var flatDays = mDays.concat(days);
+    function sumCol(jan, code, ds, first) {
+      var q = 0, a = 0, any = false;
+      for (var i = 0; i < ds.length; i++) {
+        var d = ds[i];
+        if (!asOf || d > asOf) continue;
+        if (first && d < first) continue;
+        var got = ledger.get(d, jan, code, opts.area);
+        if (got === null) continue;
+        any = true; q += got[0]; a += got[1];
+      }
+      return any ? [q, a] : null;
+    }
+    var stores = codes.map(function (code) {
+      var s = storeBy.get(code);
+      var cells = new Map(); // jan → { blank, plan, q: [], a: [] }
+      items.forEach(function (it) {
+        var blank = !!(it.blank && it.blank[code]);
+        var dl = (it.deliv && it.deliv[code]) || [];
+        var first = null; dl.forEach(function (x) { if (x[0] && (!first || x[0] < first)) first = x[0]; });
+        var cell = { blank: blank, plan: dl.length ? dl.reduce(function (t, x) { return t + x[1]; }, 0) : null, q: [], a: [] };
+        colsDays.forEach(function (ds, i) { var g = blank ? null : sumCol(it.jan, code, ds, first); cell.q[i] = g ? g[0] : null; cell.a[i] = g ? g[1] : null; });
+        // 前年（画面と同じ決まり）: 前年の計画と前年の数の両方がある所だけ。前年同日まで＝同じ月日の列（今年の実績がある最後の日まで）の前年の数
+        cell.lyPlan = null; cell.lySame = null;
+        var lp = !blank && ly[it.jan] && ly[it.jan][code];
+        if (lp) {
+          var lyAny = false, lyq = 0;
+          flatDays.forEach(function (d) { var got = ledger.get(S.lastYear(d), it.jan, code, opts.area); if (got) { lyAny = true; if (asOf && d <= asOf) lyq += got[0]; } });
+          if (lyAny) { cell.lyPlan = lp; cell.lySame = asOf ? lyq : null; }
+        }
+        cells.set(it.jan, cell);
+      });
+      return { code: code, name: s.short, cells: cells };
+    });
+    return { v: v, mDays: mDays, days: days, k: days.length, stores: stores, cats: cats, asOf: asOf, hasLy: hasLy };
+  }
+
+  /** 1枚のシートを組む（値と式・書式）。返す: { name, rows, merges, breaks, printArea, printTitles, head, tail } */
+  function layoutSheet(tpl, kind, name, g, ctx) {
+    var t = kind === 'area' ? tpl.area : tpl.store;
+    var k = g.k; var lastCol = 26 + 2 * k;
+    var COL = { L: 12, M: 13, d0: 14, V: 14 + k, W: 15 + k, X: 16 + k, Y: 17 + k, Z: 18 + k, AA: 19 + k, AB: 20 + k }; // 右の空いた列（見本の AP まで）は書式だけ写す
+    var lastDay = COL.d0 + k - 1;
+    var lyOn = g.hasLy, lastUse = lyOn ? COL.AB : COL.X;
+    var sty = ctx.sty;
+    var rows = new Map(); var merges = []; var breaks = [];
+    var fitCells = [], tallRows = [], fmtCells = [];
+    /** 作る列 → 書式と幅を写すひな形の列（前年の列: 消化率と差＝見本の消化率の列・前年の計画と売れた数＝計画の列） */
+    function srcCol(c) { if (lyOn && c >= COL.Y && c <= COL.AB) return c <= COL.Z ? tplCol(COL.W, k) : COL.L; return tplCol(c, k); }
+    function rowAt(r, tr) {
+      var src = t.rows.get(tr) || { attrs: '', cells: new Map() };
+      var row = { attrs: src.attrs, cells: new Map(), tpl: tr };
+      for (var c = 1; c <= lastCol; c++) { var tc = srcCol(c); if (src.cells.has(tc)) row.cells.set(c, { s: src.cells.get(tc) }); }
+      rows.set(r, row); return row;
+    }
+    function widthOf(c) { var tc = srcCol(c); var d = t.cols.find(function (x) { return x.min <= tc && tc <= x.max; }); var w = d && /width="([\d.]+)"/.exec(d.attrs); return w ? Number(w[1]) : 9; }
+    function htOf(r) { var row = rows.get(r); var m = row && /\bht="([\d.]+)"/.exec(row.attrs); return m ? Number(m[1]) : 24; }
+    /** 列に入りきらない字: 少し（2割まで）なら縮小・それより長ければ改行して行を高くする（Excel の列の幅＝幅×8px・字は ＭＳ Ｐ明朝）。
+     *  縮小は入りきらないときだけ効く＝ぎりぎり（8割5分より上）の字にも付けておく（確認の画面の字はＭＳ Ｐゴシックで少し広い） */
+    function fit(r, c, text) {
+      if (!text) return 1;
+      var cell = cellOf(r, c); var pt = sty.fontPt(cell.s);
+      var room = widthOf(c) * 8 - 6, need = emOf(text) * pt * 96 / 72;
+      var ratio = need / room;
+      if (ratio <= 0.85) return 0;
+      fitCells.push(r + ':' + c);
+      if (ratio <= 1.2) { cell.s = sty.variant(cell.s, { shrink: true }); return 0; }
+      cell.s = sty.variant(cell.s, { wrap: true, vcenter: true });
+      var lines = Math.ceil(ratio * 1.08);
+      return Math.ceil(lines * pt * 1.18 + 6);
+    }
+    function setHt(r, ht) {
+      var row = rows.get(r); if (ht <= htOf(r)) return;
+      row.attrs = /\bht="/.test(row.attrs) ? row.attrs.replace(/\bht="[\d.]+"/, 'ht="' + ht + '"') : row.attrs + ' ht="' + ht + '" customHeight="1"';
+      tallRows.push(r);
+    }
+    var ZFMT = '[Blue]+0.00;[Red]-0.00;0.00'; // 前年との差: 前年より進んでいる＝青・遅れている＝赤
+    /** 前年同日の消化率と差（その行の 前年の計画・前年同日までの売れた数 から） */
+    function lyF(q) {
+      fx(q, COL.Y, 'IF(OR(N(' + A(COL.AA, q) + ')=0,' + A(COL.AB, q) + '=""),"",' + A(COL.AB, q) + '/' + A(COL.AA, q) + '*100)');
+      fx(q, COL.Z, 'IF(OR(' + A(COL.W, q) + '="",' + A(COL.Y, q) + '=""),"",' + A(COL.W, q) + '-' + A(COL.Y, q) + ')');
+      var zc = cellOf(q, COL.Z); zc.s = sty.variant(zc.s, { fmt: ZFMT }); fmtCells.push(q + ':' + COL.Z);
+    }
+    function cellOf(r, c) { var row = rows.get(r); var cell = row.cells.get(c); if (!cell) { cell = {}; row.cells.set(c, cell); } return cell; }
+    function put(r, c, v) { var cell = cellOf(r, c); cell.v = v; cell.f = null; }
+    function fx(r, c, f) { var cell = cellOf(r, c); cell.f = f; cell.v = null; }
+    var A = function (c, r) { return cn(c) + r; };
+    var D3 = P.qname(ctx.first + ':' + ctx.last) + '!'; // '最初の店:最後の店'!
+    var sum3 = function (c, r) { return 'SUM(' + D3 + A(c, r) + ')'; };
+    var sum3b = function (c, r) { return 'IF(COUNT(' + D3 + A(c, r) + ')=0,"",SUM(' + D3 + A(c, r) + '))'; }; // どの店にも数が無い日＝空（まだ来ていない日を 0 と見せない）
+    var cnt0 = function (rng, f) { return 'IF(COUNT(' + rng + ')=0,"",' + f + ')'; };
+    var st = kind === 'store' ? ctx.store : null;
+    var mLabel = rangeLabel(g.mDays, g.days[0]);
+
+    // 頭（1〜6行）
+    rowAt(1, T.title1); put(1, 2, ctx.title + (kind === 'area' ? '出荷計' : '出荷計画書')); merges.push('B1:I2');
+    rowAt(2, T.title2); rowAt(3, T.gap3);
+    rowAt(4, T.list); put(4, 2, '②商品リスト');
+    function heads(r, full) {
+      put(r, 2, 'JANコード'); put(r, 3, '商品名'); put(r, 5, '規格'); put(r, 6, '入数'); put(r, 7, '原価'); put(r, 8, '売価'); put(r, 9, '込売価'); put(r, 10, '値入率');
+      merges.push('C' + r + ':D' + r);
+      if (!full) return;
+      put(r, COL.L, '計画'); put(r, COL.M, mLabel); fit(r, COL.M, mLabel); // 「11/27-11/30」のように長いまとめの見出しは縮小
+      g.days.forEach(function (d, i) { put(r, COL.d0 + i, md(d)); });
+      put(r, COL.W, '消化率'); put(r, COL.X, '残数');
+      if (lyOn) { put(r, COL.Y, '消化率'); put(r, COL.Z, '差(pt)'); put(r, COL.AA, '計画'); put(r, COL.AB, '売れた数'); }
+    }
+    var r = 7; var no = 0; var subRows = []; var pageStart = 7;
+    g.cats.forEach(function (cat, ci) {
+      var top;
+      if (ci === 0) {
+        rowAt(5, T.cat1Title); put(5, 2, cat.name); merges.push('B5:I5'); put(5, COL.L, name); put(5, COL.V, '合計');
+        if (lyOn) { put(5, COL.Y, '前年同日'); put(5, COL.Z, '前年との'); put(5, COL.AA, '前年'); put(5, COL.AB, '前年同日'); }
+        rowAt(6, T.cat1Head); heads(6, true);
+        top = 7;
+      } else {
+        top = r;
+        rowAt(r, T.catTitle); put(r, 2, cat.name); merges.push('B' + r + ':I' + r); r++;
+        rowAt(r, T.catHead); heads(r, false); r++;
+      }
+      var a = r;
+      cat.items.forEach(function (it) {
+        no++;
+        rowAt(r, T.itemQ); rowAt(r + 1, T.itemA);
+        put(r, 1, no); put(r, 2, String(it.jan)); put(r, 3, it.maker || ''); put(r, 4, it.name || ''); put(r, 5, it.spec || '');
+        put(r, 6, typeof it.irisu === 'number' ? it.irisu : null); put(r, 7, typeof it.cost === 'number' ? it.cost : null); put(r, 8, typeof it.price === 'number' ? it.price : null);
+        fx(r, 9, 'IF(' + A(8, r) + '=0,"",ROUNDDOWN(' + A(8, r) + '*' + ctx.tax + ',0))');
+        fx(r, 10, 'IF(' + A(8, r) + '=0,"",1-' + A(7, r) + '/' + A(8, r) + ')');
+        put(r, 11, '数量'); put(r + 1, 11, '金額');
+        setHt(r, Math.max(fit(r, 3, it.maker), fit(r, 4, it.name), fit(r, 5, it.spec)));
+        var note = noteOf(it.status);
+        if (note) { put(r + 1, 4, note); setHt(r + 1, fit(r + 1, 4, note)); } // 長い注記も改行して全部見せる（止めた列の中ははみ出して見えないため）
+        var cell = st ? st.cells.get(it.jan) : null;
+        if (st && cell.blank) { r += 2; return; } // 閉店・取扱なし＝空ける
+        if (st) {
+          put(r, COL.L, cell.plan);
+          if (cell.plan !== null) fx(r + 1, COL.L, A(COL.L, r) + '*' + A(8, r));
+          for (var i = 0; i <= k; i++) { put(r, COL.M + i, cell.q[i]); put(r + 1, COL.M + i, cell.a[i]); }
+        } else {
+          fx(r, COL.L, sum3(COL.L, r)); fx(r + 1, COL.L, A(COL.L, r) + '*' + A(8, r));
+          for (var j = 0; j <= k; j++) { fx(r, COL.M + j, sum3b(COL.M + j, r)); fx(r + 1, COL.M + j, sum3b(COL.M + j, r + 1)); }
+        }
+        fx(r, COL.V, 'SUM(' + A(COL.M, r) + ':' + A(lastDay, r) + ')'); fx(r + 1, COL.V, 'SUM(' + A(COL.M, r + 1) + ':' + A(lastDay, r + 1) + ')');
+        fx(r, COL.W, 'IF(' + A(COL.L, r) + '=0,"",' + A(COL.V, r) + '/' + A(COL.L, r) + '*100)');
+        fx(r, COL.X, A(COL.L, r) + '-' + A(COL.V, r));
+        if (lyOn) {
+          if (st) { if (cell.lyPlan !== null) { put(r, COL.AA, cell.lyPlan); put(r, COL.AB, cell.lySame); } }
+          else { fx(r, COL.AA, sum3b(COL.AA, r)); fx(r, COL.AB, sum3b(COL.AB, r)); }
+          lyF(r);
+        }
+        r += 2;
+      });
+      var b = r - 1;
+      rowAt(r, T.subQ); rowAt(r + 1, T.subA); put(r, 11, '数量'); put(r + 1, 11, '金額');
+      for (var c = COL.L; c <= lastDay; c++) {
+        var rg = cn(c) + a + ':' + cn(c) + b, wrap = c === COL.L ? function (f) { return f; } : function (f) { return cnt0(rg, f); };
+        fx(r, c, wrap('SUMIF($K$' + a + ':$K$' + b + ',"数量",' + rg + ')'));
+        fx(r + 1, c, wrap('SUMIF($K$' + a + ':$K$' + b + ',"金額",' + rg + ')'));
+      }
+      fx(r, COL.V, 'SUM(' + A(COL.M, r) + ':' + A(lastDay, r) + ')'); fx(r + 1, COL.V, 'SUM(' + A(COL.M, r + 1) + ':' + A(lastDay, r + 1) + ')');
+      fx(r, COL.W, 'IF(' + A(COL.L, r) + '=0,"",' + A(COL.V, r) + '/' + A(COL.L, r) + '*100)');
+      fx(r, COL.X, A(COL.L, r) + '-' + A(COL.V, r));
+      if (lyOn) {
+        [COL.AA, COL.AB].forEach(function (c) { var rg = cn(c) + a + ':' + cn(c) + b; fx(r, c, cnt0(rg, 'SUMIF($K$' + a + ':$K$' + b + ',"数量",' + rg + ')')); });
+        lyF(r);
+      }
+      subRows.push(r); r += 2;
+      rowAt(r, T.catGap); r++;
+      if (ci > 0 && htSum(pageStart, r - 1) > PAGE_PT) { breaks.push(top - 1); pageStart = top; }
+    });
+    // 部門の合計（一覧の終わり・カテゴリの小計の足し上げ）
+    var totR = r;
+    rowAt(r, T.subQ); rowAt(r + 1, T.subA); put(r, 4, '合計'); put(r, 11, '数量'); put(r + 1, 11, '金額');
+    var refs = function (c, half) { return subRows.map(function (x) { return A(c, x + half); }).join(','); };
+    var totCols = [COL.L].concat(rangeOf(COL.M, lastDay)).concat(lyOn ? [COL.AA, COL.AB] : []);
+    totCols.forEach(function (c) {
+      [0, 1].forEach(function (half) {
+        if (half && (c === COL.AA || c === COL.AB)) return;
+        var f = 'SUM(' + refs(c, half) + ')';
+        fx(r + half, c, c === COL.L ? f : 'IF(COUNT(' + refs(c, half) + ')=0,"",' + f + ')');
+      });
+    });
+    fx(r, COL.V, 'SUM(' + A(COL.M, r) + ':' + A(lastDay, r) + ')'); fx(r + 1, COL.V, 'SUM(' + A(COL.M, r + 1) + ':' + A(lastDay, r + 1) + ')');
+    fx(r, COL.W, 'IF(' + A(COL.L, r) + '=0,"",' + A(COL.V, r) + '/' + A(COL.L, r) + '*100)');
+    fx(r, COL.X, A(COL.L, r) + '-' + A(COL.V, r));
+    if (lyOn) lyF(r);
+    r += 2;
+    rowAt(r, T.lastGap);
+    if (htSum(pageStart, r) > PAGE_PT && g.cats.length > 1) breaks.push(totR - 1);
+    var listEnd = totR + 1;
+    function htSum(a, b) { var t2 = 0; for (var i = a; i <= b; i++) t2 += htOf(i); return t2; }
+
+    // 列の幅（ひな形の列を写す）
+    var colXml = '<cols>';
+    for (var c2 = 1; c2 <= lastCol; c2++) {
+      var tc = srcCol(c2); var def = t.cols.find(function (x) { return x.min <= tc && tc <= x.max; });
+      if (def) colXml += '<col min="' + c2 + '" max="' + c2 + '" ' + def.attrs + '/>';
+    }
+    var tailDef = t.cols.find(function (x) { return x.min <= 43 && 43 <= x.max; });
+    if (tailDef) colXml += '<col min="' + (lastCol + 1) + '" max="256" ' + tailDef.attrs + '/>';
+    colXml += '</cols>';
+    var view = '<sheetViews><sheetView' + (ctx.selected ? ' tabSelected="1"' : '') + ' zoomScale="70" zoomScaleNormal="70" workbookViewId="0">' +
+      '<pane xSplit="11" ySplit="6" topLeftCell="L7" activePane="bottomRight" state="frozen"/><selection pane="topRight"/><selection pane="bottomLeft"/><selection pane="bottomRight" activeCell="L7" sqref="L7"/></sheetView></sheetViews>';
+    return {
+      name: name, rows: rows, merges: merges, breaks: breaks,
+      printArea: P.qname(name) + '!$A$1:$' + cn(lastUse) + '$' + listEnd, printTitles: P.qname(name) + '!$1:$6', // 消化率・残数・前年も紙に入れる
+      fit: fitCells, tall: tallRows, fmt: fmtCells, colMap: lyOn ? rangeOf(COL.Y, COL.AB).map(function (c) { return [c, srcCol(c)]; }) : [],
+      head: { sheetPr: t.sheetPr, view: view, sheetFormatPr: t.sheetFormatPr, cols: colXml },
+      tail: { phoneticPr: t.phoneticPr, printOptions: t.printOptions, pageMargins: t.pageMargins, pageSetup: t.pageSetup }
+    };
+  }
+
+  /**
+   * 本を作る。opts: { area: '首都圏'|'北関東', start, template（ひな形の bytes）または tpl（読んだひな形）, when }
+   * 返す: { bytes, fileName, sheets（名前の並び）, formulas（式の数）, asOf, days, mDays }
+   */
+  async function build(planBook, plan, ledger, opts) {
+    var tpl = opts.tpl || await loadTemplate(opts.template);
+    var g = gather(planBook, plan, ledger, opts);
+    if (!g.cats.length) throw new Error(opts.area + 'に、' + plan.name + 'の商品がありません。');
+    if (!g.stores.length) throw new Error(opts.area + 'に、' + plan.name + 'を扱う店がありません。');
+    var ctx = {
+      year: planBook.year, title: planBook.year + '年　' + plan.dept + '年末「' + plan.name + '」',
+      tax: plan.name === 'お飾り' ? '1.1' : '1.08',
+      first: g.stores[0].name, last: g.stores[g.stores.length - 1].name,
+      sty: Styles(tpl.styles)
+    };
+    var sheets = [layoutSheet(tpl, 'area', opts.area + '計', g, Object.assign({}, ctx, { selected: true }))];
+    g.stores.forEach(function (s) { sheets.push(layoutSheet(tpl, 'store', s.name, g, Object.assign({}, ctx, { store: s }))); });
+    // 式の答え（式の字から計算する＝式と答えが食い違わない）
+    var byName = new Map(sheets.map(function (s) { return [s.name, s]; }));
+    var calc = C.Calc({
+      order: sheets.map(function (s) { return s.name; }),
+      cell: function (nm, r, c) { var s = byName.get(nm); var row = s && s.rows.get(r); var x = row && row.cells.get(c); return x ? { v: x.v, f: x.f } : null; }
+    });
+    var nf = 0; var answers = [];
+    sheets.forEach(function (s) {
+      s.rows.forEach(function (row, r) { row.cells.forEach(function (cell, c) { if (cell.f) { nf++; answers.push([cell, calc.value(s.name, r, c)]); } }); });
+    });
+    answers.forEach(function (x) { x[0].v = x[1]; });
+    var sst = new P.Sst();
+    var out = sheets.map(function (s) { return { name: s.name, xml: P.sheetXml(s, sst) }; });
+    var names = [];
+    sheets.forEach(function (s, i) { names.push({ name: '_xlnm.Print_Area', sheet: i, ref: s.printArea }); names.push({ name: '_xlnm.Print_Titles', sheet: i, ref: s.printTitles }); });
+    var bytes = await P.pack({ sheets: out, styles: ctx.sty.xml(), theme: tpl.theme, sst: sst, names: names, active: 0 }, { when: opts.when });
+    var upto = g.asOf ? ' ' + Number(g.asOf.slice(5, 7)) + '月' + Number(g.asOf.slice(8, 10)) + '日まで' : '';
+    return { bytes: bytes, fileName: '消化率表 ' + opts.area + plan.name + upto + '.xlsx', sheets: sheets.map(function (s) { return s.name; }), formulas: nf, asOf: g.asOf, days: g.days, mDays: g.mDays,
+      trace: sheets.map(function (s) { return { name: s.name, k: g.k, rows: Array.from(s.rows.entries()).map(function (x) { return [x[0], x[1].tpl]; }), fit: s.fit, tall: s.tall, fmt: s.fmt, colMap: s.colMap }; }) };
+  }
+
+  var api = { build: build, loadTemplate: loadTemplate, gather: gather, tplCol: tplCol };
+  if (isNode) module.exports = api; else root.ShokaFormSample = api;
+})(typeof window !== 'undefined' ? window : globalThis);

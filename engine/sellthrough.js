@@ -1,0 +1,265 @@
+// 年末商品の消化率表 — 計算の部品（ブラウザと Node で同じ）。
+//   readActual: 単品別店舗別実績（xlsx）を読む（日付・処理日時・単品指定・店舗指定・売れた数と金額）
+//   Ledger: 入れた実績の束。同じ日×同じ商品は「処理日時の新しいファイル」が勝つ。単品指定にある商品で行が無い＝その日は売れていない（0）。
+//           どのファイルにも無い日×商品＝まだ入っていない（未）。
+//   buildView: 計画の本の1つの商品群について、カテゴリ・商品・店 × 日 の表を作る（今年と前年の同じ日）。
+(function (root) {
+  'use strict';
+  var Xlsx = (typeof module !== 'undefined' && module.exports) ? require('../vendor/xlsx.js') : root.YakuinXlsx;
+
+  function fail(msg) { var e = new Error(msg); e.userMessage = msg; return e; }
+  function nfkc(s) { return String(s == null ? '' : s).normalize('NFKC'); }
+  function pad(n) { return (n < 10 ? '0' : '') + n; }
+  function iso(y, m, d) { return y + '-' + pad(Number(m)) + '-' + pad(Number(d)); }
+  function addDays(isoDate, n) { var t = new Date(isoDate + 'T00:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); }
+  function lastYear(isoDate) { return (Number(isoDate.slice(0, 4)) - 1) + isoDate.slice(4); }
+  function daysBetween(a, b) { var out = []; for (var d = a; d <= b; d = addDays(d, 1)) out.push(d); return out; }
+
+  // ---------- 店の引き当て（正の表 store_order.csv の store_order_lib.norm_name と同じ決まり＋冨→富） ----------
+  var PREFIXES = ['jaファーマーズ', 'aコープ', 'a&coop', 'jaf', '新鮮ぐんま'];
+  function normName(s) {
+    var t = nfkc(s).toLowerCase().replace(/[\s　]+/g, '').replace(/[薮籔]/g, '藪').replace(/冨/g, '富');
+    for (var i = 0; i < PREFIXES.length; i++) { var p = PREFIXES[i]; if (t.indexOf(p) === 0 && t.length > p.length) { t = t.slice(p.length); break; } }
+    if (t.length > 1 && t.charAt(t.length - 1) === '店') t = t.slice(0, -1);
+    return t;
+  }
+  function StoreIndex(stores) {
+    var byName = new Map(); var byCode = new Map();
+    stores.forEach(function (s) {
+      byCode.set(String(s.code), s);
+      [s.short, s.formal].concat(s.aliases || []).forEach(function (nm) { var k = normName(nm); if (k) byName.set(k, String(s.code)); });
+    });
+    var cache = new Map();
+    function codeOf(name) {
+      if (cache.has(name)) return cache.get(name);
+      var k = normName(name); var hit = byName.get(k) || null;
+      if (!hit && k.length >= 2) { // 短く書いた名前（店名の後ろの部分だけ など）は1店だけに当たるときだけ
+        var hits = [];
+        stores.forEach(function (s) {
+          var names = [s.short, s.formal].concat(s.aliases || []);
+          for (var i = 0; i < names.length; i++) { var nn = normName(names[i]); if (nn && (nn.indexOf(k) >= 0 || k.indexOf(nn) >= 0)) { hits.push(String(s.code)); break; } }
+        });
+        if (hits.length === 1) hit = hits[0];
+      }
+      cache.set(name, hit); return hit;
+    }
+    return { codeOf: codeOf, byCode: byCode };
+  }
+
+  // ---------- 実績のファイルを読む ----------
+  function hashText(s) { var h = 2166136261 >>> 0; for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return ('0000000' + h.toString(16)).slice(-8); }
+  function janText(v) {
+    if (v == null) return '';
+    if (typeof v === 'number') return String(Math.round(v));
+    return nfkc(v).trim().replace(/\.0$/, '');
+  }
+  async function readActual(bytes, storeIndex) {
+    var book;
+    try { book = await Xlsx.openBook(bytes); } catch (e) { throw fail('Excel のファイル（xlsx）として開けません。'); }
+    var g = Xlsx.gridOf(book);
+    var v = function (r, c) { return g.value(r, c); };
+    if (String(v(1, 1) || '').indexOf('単品別店舗別実績') < 0) throw fail('「単品別店舗別実績」の帳票ではありません。');
+    var proc = nfkc(v(1, 5)); var m = /(\d{4})年(\d{1,2})月(\d{1,2})日(\d{1,2})時(\d{1,2})分/.exec(proc);
+    var processed = m ? iso(m[1], m[2], m[3]) + 'T' + pad(Number(m[4])) + ':' + pad(Number(m[5])) : '';
+    var h3 = nfkc(v(3, 1));
+    m = /日付:(\d{4})年(\d{1,2})月(\d{1,2})日~(\d{4})年(\d{1,2})月(\d{1,2})日/.exec(h3);
+    if (!m) throw fail('3行めの「日付」が読めません。');
+    var from = iso(m[1], m[2], m[3]); var to = iso(m[4], m[5], m[6]);
+    m = /単品指定:([^\]]*)/.exec(h3);
+    var asked = m ? m[1].split('、').map(function (x) { return x.trim(); }).filter(Boolean) : null;
+    m = /店舗指定:(.*?)\]/.exec(h3);
+    var areas = null;
+    if (m) {
+      var g1 = /グループ[１1]:([^)]*)/.exec(m[1]);
+      if (g1 && g1[1].indexOf('全て') < 0) areas = g1[1].split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+    }
+    var cols = [];
+    for (var c = 1; c <= g.maxCol; c++) if (v(6, c) === '売上数量') cols.push({ name: String(v(5, c) || '').trim(), cq: c, ca: c + 1 });
+    if (!cols.length) throw fail('6行めに「売上数量」の見出しがありません。');
+    var facts = []; var unmapped = new Set(); var names = {};
+    for (var r = 8; r <= g.maxRow; r++) {
+      var jan = janText(v(r, 1));
+      if (!/^\d{8}(\d{5})?$/.test(jan)) continue;
+      names[jan] = String(v(r, 2) || '');
+      for (var k = 0; k < cols.length; k++) {
+        var col = cols[k];
+        if (col.name === '総合計') continue;
+        var q = v(r, col.cq); var a = v(r, col.ca);
+        if (q == null && a == null) continue;
+        var code = storeIndex.codeOf(col.name);
+        if (!code) { unmapped.add(col.name); continue; }
+        facts.push([jan, code, Number(q) || 0, Number(a) || 0]);
+      }
+    }
+    facts.sort(function (x, y) { return x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : x[1] < y[1] ? -1 : x[1] > y[1] ? 1 : 0; });
+    return { from: from, to: to, processed: processed, asked: asked, areas: areas, facts: facts, names: names,
+      unmapped: Array.from(unmapped), hash: hashText(from + to + JSON.stringify(asked) + JSON.stringify(facts)) };
+  }
+
+  // ---------- 入れた実績の束 ----------
+  // rec = readActual の結果＋{ name, size, added（入れた時刻）}
+  function Ledger(recs) { this.recs = (recs || []).slice(); this._index(); }
+  Ledger.prototype._index = function () {
+    var cover = new Map(); // 日 → Map(JAN → rec)
+    var byRec = new Map(); // rec → Map(JAN → Map(店 → [数, 金]))
+    var usable = this.recs.filter(function (x) { return x.from === x.to; })
+      .sort(function (a, b) { return a.processed < b.processed ? -1 : a.processed > b.processed ? 1 : ((a.added || '') < (b.added || '') ? -1 : (a.added || '') > (b.added || '') ? 1 : 0); });
+    usable.forEach(function (rec) {
+      var m = new Map();
+      rec.facts.forEach(function (f) { if (!m.has(f[0])) m.set(f[0], new Map()); var s = m.get(f[0]); var p = s.get(f[1]) || [0, 0]; s.set(f[1], [p[0] + f[2], p[1] + f[3]]); });
+      byRec.set(rec, m);
+      var jans = rec.asked || Array.from(m.keys());
+      if (!cover.has(rec.from)) cover.set(rec.from, new Map());
+      var cv = cover.get(rec.from);
+      jans.forEach(function (j) { cv.set(j, rec); }); // 処理日時の新しい物が後から上書き＝勝つ
+    });
+    this.cover = cover; this.byRec = byRec;
+  };
+  /** その日×商品×店の [数, 金]。まだ入っていなければ null（入っていて行が無い＝売れていない＝[0,0]）。 */
+  Ledger.prototype.get = function (date, jan, code, areaOfCode) {
+    var cv = this.cover.get(date); if (!cv) return null;
+    var rec = cv.get(jan); if (!rec) return null;
+    if (rec.areas && areaOfCode && rec.areas.indexOf(areaOfCode) < 0) return null;
+    var m = this.byRec.get(rec).get(jan); if (!m) return [0, 0];
+    return m.get(code) || [0, 0];
+  };
+  Ledger.prototype.dates = function () { return Array.from(this.cover.keys()).sort(); };
+  /** 入れる前に、この1本がどう扱われるかを決める（画面の行に出す字）。 */
+  Ledger.prototype.classify = function (rec, planYear) {
+    var md = function (d) { return Number(d.slice(5, 7)) + '/' + Number(d.slice(8, 10)); };
+    if (rec.from !== rec.to) return { state: '使わない', note: md(rec.from) + '〜' + md(rec.to) + ' の合計（2日以上）は日ごとに分けられません。1日ずつ取ってください。' };
+    var y = Number(rec.from.slice(0, 4));
+    if (planYear && y !== planYear && y !== planYear - 1) return { state: '使わない', note: y + '年の実績です（' + planYear + '年と前年だけ使います）。' };
+    var same = this.recs.find(function (x) { return x.hash === rec.hash; });
+    if (same) return { state: '同じ', note: '同じ中身がもう入っています（' + same.name + '）。' };
+    var cv = this.cover.get(rec.from);
+    var jans = rec.asked || Array.from(new Set(rec.facts.map(function (f) { return f[0]; })));
+    var older = 0, newer = 0;
+    if (cv) jans.forEach(function (j) { var o = cv.get(j); if (!o) return; if (o.processed <= rec.processed) older++; else newer++; });
+    var day = md(rec.from) + (y === planYear - 1 ? '（前年）' : '');
+    if (newer && !older) return { state: '古い', note: day + '：同じ日に処理日時の新しい実績があるので、そちらを使います（' + newer + '品）。' };
+    if (older) return { state: '入れ替えた', note: day + '：' + older + '品を処理日時の新しいこの数に入れ替えます' + (newer ? '（' + newer + '品は前の方が新しいのでそのまま）' : '') + '。' };
+    return { state: '入れた', note: day + '：' + jans.length + '品・' + new Set(rec.facts.map(function (f) { return f[1]; })).size + '店' };
+  };
+
+  // ---------- 表を作る ----------
+  function emptyNode(label, kind, n) {
+    return { label: label, kind: kind, plan: 0, planAmt: 0, lyPlan: 0, neg: 0, deliv: new Array(n).fill(0),
+      q: new Array(n).fill(0), a: new Array(n).fill(0), miss: new Array(n).fill(0), slots: new Array(n).fill(0),
+      lyq: new Array(n).fill(0), cmpNow: new Array(n).fill(0), cmpLy: new Array(n).fill(0), lyHasData: false, children: [] };
+  }
+  function addInto(dst, src) {
+    dst.plan += src.plan; dst.planAmt += src.planAmt; dst.lyPlan += src.lyPlan; dst.neg += src.neg;
+    for (var i = 0; i < dst.q.length; i++) {
+      dst.q[i] += src.q[i]; dst.a[i] += src.a[i]; dst.miss[i] += src.miss[i]; dst.slots[i] += src.slots[i]; dst.deliv[i] += src.deliv[i];
+      dst.lyq[i] += src.lyq[i]; dst.cmpNow[i] += src.cmpNow[i]; dst.cmpLy[i] += src.cmpLy[i];
+    }
+    if (src.lyHasData) dst.lyHasData = true;
+  }
+  /**
+   * opts: { area: '全部'|'首都圏'|…, start: 日ごとの列の始まり（YYYY-MM-DD・無ければ初回の納品の日） }
+   *   cats[].children＝商品（その children＝店）／areas[].children＝店（その children＝カテゴリ）
+   * 返す: { cols:[[日…]], before（販売開始〜始まりの前日・無ければ null）, asOf, cats, areas, total }
+   *   node.q[i]＝列 i の売れた数（before のときの列 0 は期間の和）。miss[i]＝まだ入っていない日×商品×店の数。
+   *   売れた数は、店に初めて納める日から数える。消化率の分母＝納品数の合計（plan＝在庫とみなす・見本と同じ）。neg＝残数がマイナスの商品×店の数。
+   *   前年の消化率＝前年の計画がある商品×店だけの 前年累計÷前年計画（lyq・lyPlan・前年の見本と同じ）。
+   *   前年比＝前年の数が入っている商品×店だけの 今年累計÷前年同日累計（cmpNow・cmpLy）。
+   */
+  function buildView(planBook, plan, ledger, opts) {
+    opts = opts || {};
+    var stores = new Map(planBook.stores.map(function (s) { return [String(s.code), s]; }));
+    var year = planBook.year;
+    // 表の始まり＝選んだ日（12月の任意の日）。選んだ日が初回の納品より後なら、初回の納品〜前の日を1列にまとめる（見本の「18-23」）。
+    var end = plan.sell_end || (year + '-12-31');
+    var first = plan.first_delivery || (year + '-12-01');
+    var dec1 = year + '-12-01';
+    var start = opts.start && opts.start >= dec1 && opts.start <= end ? opts.start : (first < dec1 ? dec1 : first); // 11月から売る物は、12/1 より前を1列に
+    var begin = start < first ? start : first;
+    var days = daysBetween(start, end);
+    var before = start > begin ? { from: begin, to: addDays(start, -1) } : null;
+    var cols = (before ? [daysBetween(before.from, before.to)] : []).concat(days.map(function (d) { return [d]; }));
+    var n = cols.length;
+    var codes = plan.stores.filter(function (c) { var s = stores.get(c); return s && (!opts.area || opts.area === '全部' || s.area === opts.area); });
+    var janSet = plan.items.map(function (it) { return it.jan; });
+    var asOf = null; // 今年の実績がある最後の日（この商品群の商品で）
+    ledger.dates().forEach(function (d) { if (d >= begin && d <= end && janSet.some(function (j) { return ledger.cover.get(d).has(j); })) asOf = d; });
+    var ly = plan.lastyear && plan.lastyear.plan ? plan.lastyear.plan : {};
+    var total = emptyNode('合計', 'total', n);
+    var catMap = new Map(); plan.categories.forEach(function (c) { catMap.set(c, emptyNode(c, 'cat', n)); });
+    var storeMap = new Map();
+    codes.forEach(function (c) { var s = stores.get(c); var nd = emptyNode(s.short, 'store', n); nd.code = c; nd.area = s.area; storeMap.set(c, nd); });
+    var storeCat = new Map(); // 店 → Map(カテゴリ → 節)
+    codes.forEach(function (c) { storeCat.set(c, new Map()); });
+    var notAsked = []; // 実績の単品指定に入っていない商品（今年の実績がある日のうち、1日でも）
+    plan.items.forEach(function (it) {
+      var itemNode = emptyNode(it.name, 'item', n); itemNode.item = it;
+      var lyRow = ly[it.jan] || {};
+      codes.forEach(function (code) {
+        if (it.blank && it.blank[code]) return; // 閉店・取扱なし＝空ける
+        var dl = (it.deliv && it.deliv[code]) || [];
+        var planQ = dl.reduce(function (s, x) { return s + x[1]; }, 0);
+        var lyPlan = lyRow[code] || 0;
+        var area = stores.get(code).area;
+        var cell = emptyNode('', 'cell', n);
+        cell.plan = planQ; cell.planAmt = planQ * (it.price || 0); cell.lyPlan = lyPlan;
+        var sold = false; var lyAny = false; var lyq = new Array(n).fill(0);
+        // 数え始め＝この店に初めて納める日（PO 2026-12-14「納品日開始・納品数＝在庫数」）。納品日の無い計画は初めから数える
+        var cellFirst = null; dl.forEach(function (x) { if (x[0] && (!cellFirst || x[0] < cellFirst)) cellFirst = x[0]; });
+        var asOfCol = -1;
+        for (var i = 0; i < n; i++) {
+          var ds = cols[i]; var last = ds[ds.length - 1];
+          var dsum = 0; for (var k = 0; k < dl.length; k++) if (dl[k][0] <= last) dsum += dl[k][1];
+          cell.deliv[i] = dsum;
+          if (asOf && ds.indexOf(asOf) >= 0) asOfCol = i;
+          for (var j = 0; j < ds.length; j++) {
+            var d = ds[j];
+            if (asOf && d <= asOf && (!cellFirst || d >= cellFirst)) {
+              cell.slots[i]++; // 数えるはずの 日×商品×店（miss と比べて「全部まだ」を見分ける）
+              var got = ledger.get(d, it.jan, code, area);
+              if (got === null) cell.miss[i]++;
+              else { cell.q[i] += got[0]; cell.a[i] += got[1]; if (got[0]) sold = true; }
+            }
+            var lyGot = ledger.get(lastYear(d), it.jan, code, area);
+            if (lyGot) { lyq[i] += lyGot[0]; lyAny = true; }
+          }
+        }
+        if (!planQ && !sold && !lyPlan) return; // 計画も売れた数も無い店は空ける
+        // 残数（納品数 − 売れた数）がマイナス＝送り込みより前に仕入れを起こしていた、と判定（PO 2026-12-14・見本の残数と同じ）
+        if (asOfCol >= 0) { var cq = 0; for (var z = 0; z <= asOfCol; z++) cq += cell.q[z]; if (cq > planQ) cell.neg = 1; }
+        if (lyAny) { cell.lyHasData = true; cell.cmpNow = cell.q.slice(); cell.cmpLy = lyq.slice(); }
+        if (lyPlan && lyAny) cell.lyq = lyq; else cell.lyPlan = 0; // 前年の消化率は、前年の計画と数の両方がある所だけ
+        addInto(itemNode, cell); addInto(total, cell);
+        if (catMap.get(it.category)) addInto(catMap.get(it.category), cell);
+        addInto(storeMap.get(code), cell);
+        var sc = storeCat.get(code);
+        if (!sc.has(it.category)) sc.set(it.category, emptyNode(it.category, 'storecat', n));
+        addInto(sc.get(it.category), cell);
+        cell.label = stores.get(code).short; cell.kind = 'itemstore'; cell.code = code;
+        itemNode.children.push(cell);
+      });
+      if (itemNode.plan || itemNode.q.some(Boolean) || itemNode.lyPlan) {
+        catMap.get(it.category).children.push(itemNode);
+        if (asOf && itemNode.miss.some(Boolean)) notAsked.push(it);
+      }
+    });
+    codes.forEach(function (c) {
+      var sc = storeCat.get(c);
+      storeMap.get(c).children = plan.categories.filter(function (k) { return sc.has(k); }).map(function (k) { return sc.get(k); });
+    });
+    var areas = [];
+    codes.forEach(function (c) { var a = stores.get(c).area; if (areas.indexOf(a) < 0) areas.push(a); });
+    var areaNodes = areas.map(function (a) {
+      var an = emptyNode(a + ' 計', 'area', n);
+      codes.forEach(function (c) { if (stores.get(c).area === a) { addInto(an, storeMap.get(c)); an.children.push(storeMap.get(c)); } });
+      return an;
+    });
+    var cats = plan.categories.map(function (c) { return catMap.get(c); }).filter(function (x) { return x.children.length; });
+    return { cols: cols, before: before, asOf: asOf, begin: begin, end: end, start: start, cats: cats, areas: areaNodes, total: total, notAsked: notAsked };
+  }
+  /** 列 i までの累計 */
+  function cum(arr, i) { var s = 0; for (var k = 0; k <= i; k++) s += arr[k]; return s; }
+
+  var api = { readActual: readActual, Ledger: Ledger, StoreIndex: StoreIndex, buildView: buildView, cum: cum,
+    normName: normName, addDays: addDays, lastYear: lastYear, daysBetween: daysBetween };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Shoka = api;
+})(typeof window !== 'undefined' ? window : globalThis);

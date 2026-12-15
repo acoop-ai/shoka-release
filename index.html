@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; connect-src 'self' https://script.google.com https://script.googleusercontent.com; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-src https://accounts.google.com; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<title>年末商品の消化率表</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="styles.css?v=0.3.0">
+</head>
+<body>
+<header class="top" role="banner">
+  <button type="button" class="hb menu" id="menu" aria-controls="side" aria-expanded="false" aria-label="目次" title="目次">☰<span class="mid"> 目次</span></button>
+  <div class="nav">
+    <button type="button" class="hb" id="back" disabled title="ひとつ前に見ていた所へ戻る" aria-label="ひとつ前に戻る">←<span class="mid"> <span class="long">ひとつ前に</span>戻る</span></button>
+    <button type="button" class="hb" id="totop" title="いちばん上へ" aria-label="↑ TOP">↑<span class="mid"> TOP</span></button>
+  </div>
+  <div class="name">年末商品の消化率表</div>
+  <div class="right">
+    <span class="asof" id="asofTop"></span>
+    <span class="who" id="who"></span>
+    <button type="button" class="hb" id="logout" hidden>ログアウト</button>
+    <button type="button" class="hb" id="guideBtn" aria-haspopup="dialog" aria-label="？ 利用ガイド" title="利用ガイド">？ <span class="long">利用ガイド</span></button>
+  </div>
+</header>
+
+<aside class="side" id="side" aria-label="画面の目次">
+  <h2>画面</h2>
+  <ol id="tree">
+    <li><a href="#intake" data-sec="intake"><span>1 実績を入れる</span><span class="cnt" id="cnt-files">0</span></a></li>
+    <li><a href="#view" data-sec="view"><span>2 確かめて保存する</span></a>
+      <ol class="sub" id="planTree"></ol>
+    </li>
+    <li class="po-only" hidden><a href="#admin" data-sec="admin"><span>3 管理</span></a></li>
+  </ol>
+  <p class="note build" id="build"></p>
+  <p class="note" id="appVer"></p>
+</aside>
+
+<main id="main">
+  <section class="screen" id="intake" aria-labelledby="h-in">
+    <h2 id="h-in"><span class="no">1</span>実績を入れる <span class="lead1">単品別店舗別実績（xlsx・何本でも・同じ物を入れても重なりません）</span></h2>
+    <div class="inrow">
+      <div class="drop" id="drop" tabindex="0" role="button" aria-label="実績のファイルを選ぶ（ここへドラッグでも入れられます）">
+        <span class="big">ここへドラッグ</span>
+        <button type="button" class="btn main" id="pick">ファイルを選ぶ</button>
+        <input type="file" id="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" multiple hidden>
+        <span class="small">1日分ずつ取った物を入れます</span>
+      </div>
+      <div class="instat">
+        <div class="covwrap" aria-label="入っている日"><table class="cov" id="cov"></table></div>
+        <p class="covnote">数＝その日に入っている商品（JAN）の数。空き＝まだ入っていない日（表では「未」）</p>
+        <p class="sumline" id="intakeMsg" aria-live="polite"></p>
+        <ul class="batch" id="batch" hidden></ul>
+        <details class="allf" id="allFiles">
+          <summary id="allSum">入っている実績（0本）</summary>
+          <div class="tbl fit"><table class="t" id="tFiles"><thead><tr><th>売上の日</th><th>処理日時</th><th class="num">商品</th><th class="num">店</th><th>ファイル</th><th></th></tr></thead><tbody></tbody></table></div>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <section class="screen" id="view" aria-labelledby="h-view">
+    <h2 id="h-view"><span class="no">2</span>できあがりを確かめて保存する <span class="lead1">見本の形の Excel（計算は式のまま）</span></h2>
+    <div class="bar" role="group" aria-label="作る本">
+      <div class="tg"><span class="tl">部門</span><div class="seg" id="deptTabs" role="group" aria-label="部門"></div></div>
+      <div class="tg"><span class="tl">商品群</span><div class="seg" id="planTabs" role="group" aria-label="商品群"></div></div>
+      <div class="tg"><span class="tl">エリア</span><div class="seg" id="areaTabs" role="group" aria-label="エリア"></div></div>
+      <div class="tg"><label class="tl" for="start">日の列の始まり</label><select id="start"></select></div>
+    </div>
+    <h3 class="concl" id="concl"></h3>
+    <div id="notes"></div>
+    <div class="outtop">
+      <button type="button" class="btn main" id="saveOne" disabled>この本を保存</button>
+      <button type="button" class="btn" id="saveBoth" hidden disabled>2エリアとも保存</button>
+      <span class="msg" id="outMsg" aria-live="polite"></span>
+    </div>
+    <p class="xlcap" id="xlCap" hidden></p>
+    <div class="xlbar" id="xlBar" hidden>
+      <div class="tg"><span class="tl" aria-hidden="true">シート</span><div class="sheets" id="sheetTabs" role="group" aria-label="シート"></div></div>
+    </div>
+    <div class="tbl xlwrap" id="xlWrap" hidden></div>
+  </section>
+
+  <section class="screen po-only" id="admin" aria-labelledby="h-admin" hidden>
+    <h2 id="h-admin"><span class="no">3</span>管理 <span class="lead1">管理者だけ（計画の本・ひな形の入れ替え・記録）</span></h2>
+    <div class="inrow">
+      <div class="drop" id="bookDrop" tabindex="0" role="button" aria-label="計画の本（JSON）かひな形（xlsx）を選ぶ（ここへドラッグでも入れられます）">
+        <span class="big">ここへドラッグ</span>
+        <button type="button" class="btn" id="bookPick">ファイルを選ぶ</button>
+        <input type="file" id="bookFile" accept=".json,.xlsx,application/json" multiple hidden>
+        <span class="small">計画の本（JSON）・ひな形（xlsx・名前に首都圏か北関東）</span>
+      </div>
+      <div class="instat">
+        <div class="tbl fit"><table class="t" id="tBook"><thead><tr><th>入っている物</th><th>版</th><th>ファイル</th><th>入れた日時</th></tr></thead><tbody></tbody></table></div>
+        <p class="sumline" id="adminMsg" aria-live="polite"></p>
+        <details class="allf" id="logDet"><summary>記録（新しい順・300行まで）</summary><div class="tbl fit" id="logBox"></div></details>
+      </div>
+    </div>
+  </section>
+  <p class="ai-note">生成物の作成にAIを利用しています。</p>
+</main>
+
+<div class="overlay" id="loginBox" role="dialog" aria-modal="true" aria-labelledby="loginTitle" hidden>
+  <div class="login">
+    <h1 id="loginTitle">年末商品の消化率表</h1>
+    <p>会社のアカウントでログインしてください。</p>
+    <div class="accounts" id="accounts"></div>
+    <p class="err" id="loginErr" role="alert"></p>
+  </div>
+</div>
+<div class="overlay" id="busy" role="status" aria-live="polite" hidden><div class="busybox" id="busyMsg"></div></div>
+
+<div class="guide" id="guide" role="dialog" aria-modal="true" aria-labelledby="g-title" hidden>
+  <div class="gbox">
+    <div class="ghead"><h2 id="g-title">消化率表利用ガイド</h2><button type="button" class="btn sm" id="guideClose">閉じる</button></div>
+    <div class="gin">
+      <nav class="gnav" id="guideNav" aria-label="利用ガイドの目次"></nav>
+      <div class="gbody" id="guideBody" tabindex="0">
+        <section id="g1"><h3>流れ</h3>
+          <ol class="flow">
+            <li><b>1 実績を入れる</b><span>単品別店舗別実績をドラッグ</span></li>
+            <li><b>2 部門・商品群・エリアを選ぶ</b><span>左の目次か表の上の札</span></li>
+            <li><b>3 Excel で確かめて保存</b><span>シートのタブ＝エリア計と店ごと</span></li>
+          </ol>
+        </section>
+        <section id="g2"><h3>実績を入れる</h3>
+          <ul>
+            <li>1日分ずつ取った単品別店舗別実績を、何本でも入れられます。同じ物を何回入れても1回分です。</li>
+            <li>入れた実績は、使う人みんなで同じ物を見ます（入れるのはだれでも・外すのは管理者だけ）。計画の商品の分だけを残します。</li>
+            <li>同じ日の物が2本あるときは、処理日時の新しい方を使います（行に「入れ替えた」と出ます）。</li>
+            <li>その日の「単品指定」にあって行が無い商品は、その日は売れていない（0）として数えます。</li>
+          </ul>
+          <button type="button" class="btn sm" data-go="intake">この画面を開く</button>
+        </section>
+        <section id="g3"><h3>確かめて保存する</h3>
+          <ul>
+            <li>画面の表は、保存する Excel と同じ中身です（見本と同じ形・合計・消化率・残数は式）。</li>
+            <li>シートは エリア計 と 店ごと。エリア計は店のシートの足し上げです。</li>
+            <li>日の列の始まりより前の分は、左の1列（まとめ）に入ります。</li>
+          </ul>
+          <button type="button" class="btn sm" data-go="view">この画面を開く</button>
+        </section>
+        <section id="g4"><h3>言葉</h3>
+          <dl class="gterm">
+            <dt>消化率</dt><dd>売れた数の累計 ÷ 計画の数（納品数＝在庫とみなす）。売れた数は、店に初めて納めた日から数えます</dd>
+            <dt>仕入れ先行</dt><dd>残数（計画の数 − 売れた数）がマイナス＝送り込みより前に仕入れを起こしていた、と判定</dd>
+            <dt>前年同日の消化率</dt><dd>前年の同じ日までの売れた数 ÷ 前年の計画（表の右の列・前年の計画がある商品群だけ）</dd>
+            <dt>差(pt)</dt><dd>今年の消化率 − 前年同日の消化率（青＝前年より進んでいる・赤＝遅れている）</dd>
+            <dt>空いた日の升</dt><dd>その日の実績がまだ入っていない（入っていて売れていない日は 0）</dd>
+            <dt>空いた行</dt><dd>閉店・取扱なしの店（計画表の塗り）</dd>
+          </dl>
+        </section>
+        <p class="ai-note">生成物の作成にAIを利用しています。</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="vendor/zip.js?v=0.3.0"></script>
+<script src="vendor/xlsx.js?v=0.3.0"></script>
+<script src="vendor/formula.js?v=0.3.0"></script>
+<script src="vendor/book.js?v=0.3.0"></script>
+<script src="vendor/view.js?v=0.3.0"></script>
+<script src="engine/sellthrough.js?v=0.3.0"></script>
+<script src="engine/xl_calc.js?v=0.3.0"></script>
+<script src="engine/xl_pack.js?v=0.3.0"></script>
+<script src="engine/form_sample.js?v=0.3.0"></script>
+<script src="config.js?v=0.3.0"></script>
+<script src="app.js?v=0.3.0"></script>
+</body>
+</html>
