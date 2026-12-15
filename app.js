@@ -7,7 +7,7 @@
   'use strict';
   var C = window.APP_CONFIG || {};
   var S = window.Shoka, F = window.ShokaFormSample, FS = window.ShokaFormShan, BK = window.BumonBook, V = window.BumonView, X = window.YakuinXlsx;
-  var APP_BUILD = 'shoka-web-0.4.1'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
+  var APP_BUILD = 'shoka-web-0.4.2'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
   var SESSION_KEY = 'shoka-session-v1';
   var PUT_MAX = 40, PUT_MAX_CHARS = 3000000; // 1回で窓口に送る本数・字数（窓口の REC_MAX_PUT・REQUEST_MAX_CHARS の内側）
   var AREAS = ['首都圏', '北関東'];
@@ -376,6 +376,21 @@
     for (var i = 0; i < v.cols.length; i++) if (v.cols[i].indexOf(v.asOf) >= 0) return i;
     return -1;
   }
+  /** 計画表に確かめの要る商品と店（見ているエリアの店だけ・店の並びの表の順）。同じ中身の店はまとめて1行。店ごとの印が無い古い計画の本は、商品の字のまま */
+  function checksOf(p) {
+    var area = st.area, byCode = new Map(st.book.stores.map(function (s) { return [String(s.code), s]; }));
+    var out = [];
+    p.items.forEach(function (it) {
+      if (!it.checks) { if (/要確認/.test(it.status || '')) out.push({ it: it, rows: [{ what: String(it.status).replace(/^要確認:/, ''), stores: [] }] }); return; }
+      var groups = new Map();
+      Object.keys(it.checks).map(function (c) { return byCode.get(String(c)); }).filter(function (s) { return s && (!area || area === '全部' || s.area === area); })
+        .sort(function (a, b) { return a.order - b.order; }).forEach(function (s) {
+          String(it.checks[s.code]).split(/[；／]/).forEach(function (x) { x = x.trim(); if (!/^要確認/.test(x)) return; x = x.replace(/^要確認[:：]?/, ''); if (!groups.has(x)) groups.set(x, []); groups.get(x).push(s.short); });
+        });
+      if (groups.size) out.push({ it: it, rows: Array.from(groups, function (g) { return { what: g[0], stores: g[1] }; }) });
+    });
+    return out;
+  }
   function renderSummary(p, v) {
     var t = v.total; var ai = asOfIdx(v); var ref = ai >= 0 ? ai : v.cols.length - 1;
     var sold = cum(t.q, ai); var rate = ai >= 0 && t.plan ? sold / t.plan : null; // 分母＝納品数の合計（在庫とみなす・見本と同じ）
@@ -395,8 +410,10 @@
         '<button type="button" class="btn sm" id="copyJan">JAN を写す（' + v.notAsked.length + '品）</button> <span id="copyMsg"></span></details></div>';
     }
     if (t.neg) notes += '<div class="notebox"><b>残数がマイナスの商品×店 ' + t.neg + '</b>＝送り込みより前に仕入れを起こしていた、と判定しています（Excel の残数のマイナス）。</div>';
-    var chk = p.items.filter(function (it) { return /要確認/.test(it.status || ''); });
-    if (chk.length) notes += '<div class="notebox"><b>計画表に確かめの要る商品 ' + chk.length + '品</b>（数は「ケース×入数」で出しています）<details><summary>見る</summary><ul>' + chk.map(function (it) { return '<li>' + esc(it.name) + '：' + esc(it.status) + '</li>'; }).join('') + '</ul></details></div>';
+    var chk = checksOf(p);
+    if (chk.length) notes += '<div class="notebox"><b>計画表に確かめの要る商品 ' + chk.length + '品</b>（数は「ケース×入数」で出しています）<details><summary>見る</summary><ul class="chk">' + chk.map(function (c) {
+      return '<li><b>' + esc(c.it.name) + '</b><span class="jan">' + esc(c.it.jan) + '</span><ul>' + c.rows.map(function (r) { return '<li>' + (r.stores.length ? '<span class="st">' + r.stores.map(esc).join('・') + '</span>：' : '') + esc(r.what) + '</li>'; }).join('') + '</ul></li>';
+    }).join('') + '</ul></details></div>';
     $('notes').innerHTML = notes;
     var c = $('copyJan');
     if (c) c.onclick = function () { var txt = v.notAsked.map(function (it) { return it.jan; }).join('\n'); try { navigator.clipboard.writeText(txt).then(function () { $('copyMsg').textContent = '写しました'; }, function () { $('copyMsg').textContent = '写せませんでした'; }); } catch (e) { $('copyMsg').textContent = '写せませんでした'; } };
@@ -692,7 +709,20 @@
       if (el.closest('[hidden]') || !el.getClientRects().length) el = el.closest('section.screen') || el;
       window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 64 - 8);
     }
-    el.classList.remove('lit'); void el.offsetWidth; el.classList.add('lit');
+    lightUp(el);
+  }
+  /** 着いた所を光らせる: 次に押すかキーを打つまで光ったまま（長くても10秒）。時間だけで消すと、目を向ける前に消えて見落とす（PO 12/15） */
+  var lit = { el: null, timer: null };
+  function unlit() {
+    var e = lit.el; if (!e) return; lit.el = null; clearTimeout(lit.timer);
+    document.removeEventListener('pointerdown', unlit, true); document.removeEventListener('keydown', unlit, true);
+    e.classList.remove('lit'); e.classList.add('lit-off'); setTimeout(function () { e.classList.remove('lit-off'); }, 700);
+  }
+  function lightUp(el) {
+    unlit();
+    el.classList.remove('lit-off', 'lit'); void el.offsetWidth; el.classList.add('lit'); lit.el = el;
+    lit.timer = setTimeout(unlit, 10000);
+    setTimeout(function () { if (lit.el !== el) return; document.addEventListener('pointerdown', unlit, true); document.addEventListener('keydown', unlit, true); }, 0); // 飛ぶのに押した分では消さない
   }
   function spySide() {
     var cur = window.scrollY + 120 >= $('view').offsetTop ? 'view' : 'intake';

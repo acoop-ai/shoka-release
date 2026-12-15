@@ -41,8 +41,10 @@ aside.side .note { font-size: 12px; color: #64748b; margin: 14px 8px 0; line-hei
 /* 本文 */
 main { margin-left: var(--side); padding: calc(var(--bar) + 18px) 24px 40px; min-height: 100vh; }
 section.screen { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px 20px 18px; margin-bottom: 20px; scroll-margin-top: calc(var(--bar) + 12px); }
-section.screen.lit { animation: lit 5s ease-out; }
-@keyframes lit { 0%, 16%, 36%, 70% { box-shadow: 0 0 0 5px var(--focus), 0 0 0 9px rgba(245,158,11,.25); } 8%, 26% { box-shadow: 0 0 0 3px var(--focus), 0 0 0 5px rgba(245,158,11,.15); } 100% { box-shadow: 0 0 0 0 transparent; } }   /* 着いた所: 2回点滅 → 約3.5秒 そのまま → 消える（PO 12/15「一度で消えて見落とす」） */
+section.screen.lit { animation: lit-blink .7s ease-in-out 2, lit-hold 1s linear 1.4s infinite; }
+@keyframes lit-blink { 0%, 60% { box-shadow: 0 0 0 7px var(--focus), 0 0 0 16px rgba(245,158,11,.38), inset 0 0 0 9999px rgba(255,214,0,.26); } 30%, 100% { box-shadow: 0 0 0 4px var(--focus), 0 0 0 10px rgba(245,158,11,.30), inset 0 0 0 9999px rgba(255,214,0,.16); } }
+@keyframes lit-hold { from, to { box-shadow: 0 0 0 4px var(--focus), 0 0 0 10px rgba(245,158,11,.30), inset 0 0 0 9999px rgba(255,214,0,.16); } }
+@keyframes lit-fade { from { box-shadow: 0 0 0 4px var(--focus), 0 0 0 10px rgba(245,158,11,.30), inset 0 0 0 9999px rgba(255,214,0,.16); } to { box-shadow: 0 0 0 0 transparent; } }   /* 着いた所: 2回大きく点滅 → 次に押すかキーを打つまで光ったまま（長くても10秒）→ 0.6秒で消える（PO 12/15「一度で消えて見落とす」） */
 section.screen > h2 { margin: 0 0 10px; font-size: 20px; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 section.screen > h2 .no { display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--brand); color: #fff; font-size: 15px; }
 section.screen > h2 .lead1 { font-size: 13px; font-weight: 400; color: var(--sub); }
@@ -215,7 +217,9 @@ dl.g-dl { margin: 6px 0; } dl.g-dl dt { font-weight: 700; margin-top: 10px; } dl
 .g-ck { fill: #fff; stroke: #64748b; stroke-width: 1.5; } .g-ckon { fill: var(--brand); stroke: var(--brand); } .g-ckmark { stroke: #fff; stroke-width: 2.5; fill: none; }
 .g-xo { fill: #ffc000; stroke: #b8c6d6; stroke-width: 1; } .g-xy { fill: #ffff00; stroke: #b8c6d6; stroke-width: 1; } .g-xg { fill: #e2f0d9; stroke: #b8c6d6; stroke-width: 1; } .g-xo2 { fill: #fbe5d6; stroke: #b8c6d6; stroke-width: 1; }
 /* 着いた所を光らせる（ガイドの行き先・目次から）。ガイドから飛んだ後の「利用ガイドに戻る」 */
-.lit { animation: lit 5s ease-out; }
+ul.chk { margin: 6px 0 0; padding-left: 18px; } ul.chk > li { margin: 4px 0; } ul.chk .jan { margin-left: 8px; color: #667085; font-size: 12px; } ul.chk ul { margin: 2px 0 0; padding-left: 16px; } ul.chk .st { font-weight: 700; }
+.lit { animation: lit-blink .7s ease-in-out 2, lit-hold 1s linear 1.4s infinite; }
+.lit-off, section.screen.lit-off { animation: lit-fade .6s ease-out; }
 header.top .hb.gback { background: #ffe066; color: #3b2a00; border-color: #ffe066; font-weight: 700; }
 header.top .hb.gback[hidden] { display: none; }
 
