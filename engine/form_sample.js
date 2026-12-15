@@ -87,18 +87,20 @@
     var xfs = cx[2].match(/<xf\b[^>]*\/>|<xf\b[^>]*>[\s\S]*?<\/xf>/g);
     var fonts = /<fonts\b[^>]*>([\s\S]*?)<\/fonts>/.exec(xml)[1].match(/<font\b[^>]*\/>|<font\b[^>]*>[\s\S]*?<\/font>/g);
     var added = [], fmts = [], cache = new Map(), fmtId = new Map(), nextFmt = 300;
-    function fontPt(s) { var x = xfs[s] || xfs[0]; var f = fonts[Number((/fontId="(\d+)"/.exec(x) || [0, 0])[1])] || ''; return Number((/<sz val="([\d.]+)"/.exec(f) || [0, 11])[1]); }
+    function xfOf(s) { return (s < xfs.length ? xfs[s] : added[s - xfs.length]) || xfs[0]; } // 足した書式の上にも重ねられる（中央寄せ → 縮小 など）
+    function fontPt(s) { var x = xfOf(s); var f = fonts[Number((/fontId="(\d+)"/.exec(x) || [0, 0])[1])] || ''; return Number((/<sz val="([\d.]+)"/.exec(f) || [0, 11])[1]); }
     function fmt(code) { if (!fmtId.has(code)) { fmtId.set(code, nextFmt); fmts.push('<numFmt numFmtId="' + nextFmt + '" formatCode="' + code.replace(/&/g, '&amp;').replace(/"/g, '&quot;') + '"/>'); nextFmt++; } return fmtId.get(code); }
-    /** opt: { wrap, shrink, vcenter, fmt（表示形式の字） } → 新しい書式の番号 */
+    /** opt: { wrap, shrink, vcenter, left, center, fmt（表示形式の字） } → 新しい書式の番号 */
     function variant(s, opt) {
       s = s || 0; var key = s + '|' + JSON.stringify(opt); if (cache.has(key)) return cache.get(key);
-      var x = xfs[s] || xfs[0];
+      var x = xfOf(s);
       var head = /^<xf\b([^>]*?)\/?>/.exec(x)[1];
       var al = /<alignment\b([^>]*?)\/>/.exec(x); var aa = al ? al[1] : '';
       var rest = x.replace(/^<xf\b[^>]*?\/?>/, '').replace(/<\/xf>$/, '').replace(/<alignment\b[^>]*?\/>/, '');
       aa = aa.replace(/\s*\b(wrapText|shrinkToFit)="[^"]*"/g, '');
       if (opt.vcenter) aa = aa.replace(/\s*\bvertical="[^"]*"/, '') + ' vertical="center"';
       if (opt.left) aa = aa.replace(/\s*\bhorizontal="[^"]*"/, '') + ' horizontal="left"';
+      if (opt.center) aa = aa.replace(/\s*\bhorizontal="[^"]*"/, '') + ' horizontal="center"';
       if (opt.wrap) aa += ' wrapText="1"';
       if (opt.shrink) aa += ' shrinkToFit="1"';
       head = head.replace(/\s*\bapplyAlignment="[^"]*"/, '') + ' applyAlignment="1"';
@@ -263,8 +265,10 @@
       put(r, 2, 'JANコード'); put(r, 3, '商品名'); put(r, 5, '規格'); put(r, 6, '入数'); put(r, 7, '原価'); put(r, 8, '売価'); put(r, 9, '込売価'); put(r, 10, '値入率');
       merges.push('C' + r + ':D' + r);
       if (!full) return;
-      put(r, COL.L, '計画'); put(r, COL.M, mLabel); fit(r, COL.M, mLabel); // 「11/27-11/30」のように長いまとめの見出しは縮小
-      g.spans.forEach(function (ds, i) { if (ds.length > 1) { var t = md(ds[0]) + '-' + md(ds[ds.length - 1]); put(r, COL.d0 + i, t); fit(r, COL.d0 + i, t); } else put(r, COL.d0 + i, md(ds[0])); });
+      // 日の見出しは中央寄せ（PO 12/15・字の見出しはひな形のまま左に寄るため）。長いまとめの見出し「11/27-11/30」は縮小
+      var day = function (c, t) { put(r, c, t); var cell = cellOf(r, c); cell.s = sty.variant(cell.s, { center: true }); fit(r, c, t); };
+      put(r, COL.L, '計画'); if (mLabel) day(COL.M, mLabel); else put(r, COL.M, mLabel);
+      g.spans.forEach(function (ds, i) { day(COL.d0 + i, ds.length > 1 ? md(ds[0]) + '-' + md(ds[ds.length - 1]) : md(ds[0])); });
       put(r, COL.W, '消化率'); put(r, COL.X, '残数');
       if (lyOn) { put(r, COL.Y, '消化率'); put(r, COL.Z, '差(pt)'); put(r, COL.AA, '計画'); put(r, COL.AB, '売れた数'); }
     }
