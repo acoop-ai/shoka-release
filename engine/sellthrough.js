@@ -165,19 +165,33 @@
    *   前年の消化率＝前年の計画がある商品×店だけの 前年累計÷前年計画（lyq・lyPlan・前年の見本と同じ）。
    *   前年比＝前年の数が入っている商品×店だけの 今年累計÷前年同日累計（cmpNow・cmpLy）。
    */
+  /** 標準の日の列の始まり（PO 2026-12-15）: 年末の物（12/26 以降まで売る）＝23日までを、クリスマスの物（12/21〜12/25 に売り終わる）＝20日までを、まとめの列にする。
+   *  初回の納品がそれより後なら初回の納品から。11月から売る物も、12/1 より前（11月の分）は別の1列 */
+  function defaultStart(plan, year) {
+    var end = plan.sell_end || (year + '-12-31');
+    var first = plan.first_delivery || (year + '-12-01');
+    var dec1 = year + '-12-01';
+    var s = first < dec1 ? dec1 : first;
+    var cut = end > year + '-12-25' ? year + '-12-24' : (end >= year + '-12-21' ? year + '-12-21' : null);
+    if (cut && cut > s) s = cut;
+    return s > end ? end : s;
+  }
   function buildView(planBook, plan, ledger, opts) {
     opts = opts || {};
     var stores = new Map(planBook.stores.map(function (s) { return [String(s.code), s]; }));
     var year = planBook.year;
-    // 表の始まり＝選んだ日（12月の任意の日）。選んだ日が初回の納品より後なら、初回の納品〜前の日を1列にまとめる（見本の「18-23」）。
+    // 表の始まり＝選んだ日（12月の任意の日・無ければ標準の始まり）。初回の納品〜前の日は、月ごとに1列にまとめる（見本の「18-23」・11月の分と12月1日〜の分は別の列）。
     var end = plan.sell_end || (year + '-12-31');
     var first = plan.first_delivery || (year + '-12-01');
     var dec1 = year + '-12-01';
-    var start = opts.start && opts.start >= dec1 && opts.start <= end ? opts.start : (first < dec1 ? dec1 : first); // 11月から売る物は、12/1 より前を1列に
+    var start = opts.start && opts.start >= dec1 && opts.start <= end ? opts.start : defaultStart(plan, year);
     var begin = start < first ? start : first;
     var days = daysBetween(start, end);
     var before = start > begin ? { from: begin, to: addDays(start, -1) } : null;
-    var cols = (before ? [daysBetween(before.from, before.to)] : []).concat(days.map(function (d) { return [d]; }));
+    var bcols = [];
+    if (before) daysBetween(before.from, before.to).forEach(function (d) { var c = bcols[bcols.length - 1]; if (c && c[0].slice(0, 7) === d.slice(0, 7)) c.push(d); else bcols.push([d]); });
+    var nb = bcols.length; // まとめの列の数（0〜2）
+    var cols = bcols.concat(days.map(function (d) { return [d]; }));
     var n = cols.length;
     var codes = plan.stores.filter(function (c) { var s = stores.get(c); return s && (!opts.area || opts.area === '全部' || s.area === opts.area); });
     var janSet = plan.items.map(function (it) { return it.jan; });
@@ -254,12 +268,12 @@
       return an;
     });
     var cats = plan.categories.map(function (c) { return catMap.get(c); }).filter(function (x) { return x.children.length; });
-    return { cols: cols, before: before, asOf: asOf, begin: begin, end: end, start: start, cats: cats, areas: areaNodes, total: total, notAsked: notAsked };
+    return { cols: cols, before: before, nb: nb, asOf: asOf, begin: begin, end: end, start: start, cats: cats, areas: areaNodes, total: total, notAsked: notAsked };
   }
   /** 列 i までの累計 */
   function cum(arr, i) { var s = 0; for (var k = 0; k <= i; k++) s += arr[k]; return s; }
 
-  var api = { readActual: readActual, Ledger: Ledger, StoreIndex: StoreIndex, buildView: buildView, cum: cum,
+  var api = { readActual: readActual, Ledger: Ledger, StoreIndex: StoreIndex, buildView: buildView, defaultStart: defaultStart, cum: cum,
     normName: normName, addDays: addDays, lastYear: lastYear, daysBetween: daysBetween };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Shoka = api;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -6,8 +6,8 @@
 (function () {
   'use strict';
   var C = window.APP_CONFIG || {};
-  var S = window.Shoka, F = window.ShokaFormSample, BK = window.BumonBook, V = window.BumonView, X = window.YakuinXlsx;
-  var APP_BUILD = 'shoka-web-0.4.0'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
+  var S = window.Shoka, F = window.ShokaFormSample, FS = window.ShokaFormShan, BK = window.BumonBook, V = window.BumonView, X = window.YakuinXlsx;
+  var APP_BUILD = 'shoka-web-0.4.1'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
   var SESSION_KEY = 'shoka-session-v1';
   var PUT_MAX = 40, PUT_MAX_CHARS = 3000000; // 1回で窓口に送る本数・字数（窓口の REC_MAX_PUT・REQUEST_MAX_CHARS の内側）
   var AREAS = ['首都圏', '北関東'];
@@ -348,9 +348,8 @@
   }
   function renderStart(p, v) {
     var y = st.book.year; var days = S.daysBetween(y + '-12-01', p.sell_end);
-    var first = p.first_delivery;
-    var dflt = first && first >= y + '-12-01' ? first : y + '-12-01';
-    $('start').innerHTML = days.map(function (d) { return '<option value="' + d + '"' + (d === v.start ? ' selected' : '') + '>' + md(d) + '（' + WD[wd(d)] + '）' + (d === dflt ? ' 初めの日' : '') + '</option>'; }).join('');
+    var dflt = S.defaultStart(p, y); // 年末の物＝12/24・クリスマスの物＝12/21（前はまとめの列）
+    $('start').innerHTML = days.map(function (d) { return '<option value="' + d + '"' + (d === v.start ? ' selected' : '') + '>' + md(d) + '（' + WD[wd(d)] + '）' + (d === dflt ? ' 標準' : '') + '</option>'; }).join('');
   }
   var rateCache = { key: null, map: new Map() };
   function planRate(p) { // 目次の消化率。実績が変わったときだけ数え直す
@@ -404,7 +403,21 @@
   }
 
   // ---------- Excel の本（作る・見る・保存する） ----------
-  var SHAN = 'グロ|シャンメリー'; // 進捗リストの形（縦）で作る商品群
+  var SHAN = 'グロ|シャンメリー'; // バイヤーの進捗リストの形（日付が縦）で作る商品群＝engine/form_shan.js・ひな形は書式だけ（engine/shan_tpl.js）
+  var shanTpl = null;
+  /** その商品群の形の、作り手とひな形 */
+  function formOf(p) { return p.id === SHAN ? FS : F; }
+  function tplFor(p, area) {
+    if (p.id !== SHAN) return templateOf(area);
+    if (!shanTpl) {
+      shanTpl = Promise.resolve().then(function () {
+        if (!FS || typeof window.SHOKA_SHAN_TPL !== 'string') throw new Error('シャンメリーの形を読めませんでした。画面を開き直してください（Ctrl＋F5）。');
+        return FS.loadTemplate(b64ToBytes(window.SHOKA_SHAN_TPL));
+      });
+      shanTpl.catch(function () { shanTpl = null; });
+    }
+    return shanTpl;
+  }
   var tplCache = {};
   function templateOf(area) {
     if (!tplCache[area]) {
@@ -434,8 +447,8 @@
     books.set(key, b);
     if (books.size > 12) books.delete(books.keys().next().value);
     var start = st.start || undefined; var t0 = performance.now();
-    b.promise = templateOf(area)
-      .then(function (tpl) { return new Promise(function (res) { setTimeout(res, 0); }).then(function () { return F.build(st.book, p, st.ledger, { area: area, start: start, tpl: tpl }); }); })
+    b.promise = tplFor(p, area)
+      .then(function (tpl) { return new Promise(function (res) { setTimeout(res, 0); }).then(function () { return formOf(p).build(st.book, p, st.ledger, { area: area, start: start, tpl: tpl }); }); })
       .then(function (r) { b.res = r; b.buildMs = Math.round(performance.now() - t0); return BK.openWorkbook(r.bytes); })
       .then(function (wb) { b.views = viewsOf(wb); b.state = 'ok'; b.ms = Math.round(performance.now() - t0); },
         function (e) { b.state = 'ng'; b.err = e.message || String(e); });
@@ -449,7 +462,6 @@
   }
   function showBook(p) {
     setOut();
-    if (p.id === SHAN) { clearViewer('シャンメリーは、バイヤーの進捗リストと同じ形（日付が縦）で作ります。この形はこれから入れます。'); return; }
     if (!st.area) { clearViewer('この商品群には、店に納める商品がありません。'); return; }
     var b = getBook(p, st.area);
     if (b.state === 'busy') {
@@ -530,11 +542,11 @@
   // ---------- 出力（主＝選んでいる部門をすべて ZIP・選んで出力・端に全部門を一括。PO 2026-12-15） ----------
   var XLSX_TYPE = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
   var exporting = false;
-  /** 出力できる本 [{ p, area }]（部門の順・エリアは店の並びの順）。シャンメリーは形がまだなので入れない */
+  /** 出力できる本 [{ p, area }]（部門の順・エリアは店の並びの順） */
   function outBooks(keep) {
     var list = [];
     if (!st.book) return list;
-    st.book.plans.forEach(function (p) { if (p.id === SHAN || !keep(p)) return; areasOf(p).forEach(function (a) { list.push({ p: p, area: a }); }); });
+    st.book.plans.forEach(function (p) { if (!keep(p)) return; areasOf(p).forEach(function (a) { list.push({ p: p, area: a }); }); });
     return list;
   }
   function setOut() {
@@ -546,13 +558,13 @@
     $('outAll').disabled = exporting || !all.length;
     $('outPicked').disabled = exporting || !pickedList().length;
   }
-  /** 本の Excel（見ている本は作ってある物を使う・ほかは Excel だけ作る＝画面に描く分は作らない）。日の列の始まりは、見ている商品群だけ選んだ日・ほかは初めの日 */
+  /** 本の Excel（見ている本は作ってある物を使う・ほかは Excel だけ作る＝画面に描く分は作らない）。日の列の始まりは、見ている商品群だけ選んだ日・ほかは標準 */
   function bookRes(p, area) {
     var start = p.id === st.planId ? st.start : '';
     var b = books.get(st.ver + '|' + p.id + '|' + area + '|' + start);
     if (b && b.state === 'ok') return Promise.resolve(b.res);
     if (b && b.state === 'busy') return b.promise.then(function () { if (b.state !== 'ok') throw new Error(b.err); return b.res; });
-    return templateOf(area).then(function (tpl) { return F.build(st.book, p, st.ledger, { area: area, start: start || undefined, tpl: tpl }); });
+    return tplFor(p, area).then(function (tpl) { return formOf(p).build(st.book, p, st.ledger, { area: area, start: start || undefined, tpl: tpl }); });
   }
   async function exportBooks(list, zipBase) {
     if (exporting || !list.length) return;
@@ -594,8 +606,7 @@
         var as = areasOf(p);
         AREAS.forEach(function (a) {
           var k = p.id + '|' + a;
-          if (p.id === SHAN) h += '<td class="c sub">これから</td>';
-          else if (as.indexOf(a) < 0) h += '<td class="c sub">—</td>';
+          if (as.indexOf(a) < 0) h += '<td class="c sub">—</td>';
           else h += '<td class="c"><label class="ck"><input type="checkbox" data-pk="' + esc(k) + '" aria-label="' + esc(a + p.name) + '"' + (st.pick.has(k) ? ' checked' : '') + '></label></td>';
         });
         h += '</tr>';
@@ -608,7 +619,7 @@
   }
   function openPick(open) {
     var box = $('pickBox'); var o = open == null ? box.hidden : open;
-    if (o && !st.pick.size && plan() && plan().id !== SHAN && st.area) st.pick.add(plan().id + '|' + st.area);
+    if (o && !st.pick.size && plan() && st.area) st.pick.add(plan().id + '|' + st.area);
     box.hidden = !o; $('outPick').setAttribute('aria-expanded', String(o));
     if (o) renderPick();
   }

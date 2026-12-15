@@ -143,9 +143,11 @@
   /** 店×商品×列の数を集める（画面と同じ決まり: 店に初めて納める日から・まだの日は空） */
   function gather(planBook, plan, ledger, opts) {
     var v = S.buildView(planBook, plan, ledger, { area: opts.area, start: opts.start });
-    var mDays = v.before ? v.cols[0] : [];
-    var days = (v.before ? v.cols.slice(1) : v.cols).map(function (x) { return x[0]; });
-    var colsDays = [mDays].concat(days.map(function (d) { return [d]; }));
+    var nb = v.nb != null ? v.nb : (v.before ? 1 : 0);
+    var mDays = nb ? v.cols[0] : [];
+    var spans = v.cols.slice(nb ? 1 : 0); // 日の列（11月から売る物の「12月1日〜」のまとめも、ここの1列）
+    var days = spans.map(function (x) { return x[0]; });
+    var colsDays = [mDays].concat(spans);
     var storeBy = new Map(planBook.stores.map(function (s) { return [String(s.code), s]; }));
     var codes = plan.stores.filter(function (c) { var s = storeBy.get(c); return s && s.area === opts.area; })
       .sort(function (a, b) { return storeBy.get(a).order - storeBy.get(b).order; });
@@ -159,7 +161,7 @@
     var asOf = v.asOf;
     var ly = (plan.lastyear && plan.lastyear.plan) || {};
     var hasLy = Object.keys(ly).length > 0; // 前年の計画がある商品群だけ、前年の列を出す
-    var flatDays = mDays.concat(days);
+    var flatDays = [].concat.apply(mDays, spans);
     function sumCol(jan, code, ds, first) {
       var q = 0, a = 0, any = false;
       for (var i = 0; i < ds.length; i++) {
@@ -193,7 +195,7 @@
       });
       return { code: code, name: s.short, cells: cells };
     });
-    return { v: v, mDays: mDays, days: days, k: days.length, stores: stores, cats: cats, asOf: asOf, hasLy: hasLy };
+    return { v: v, mDays: mDays, days: days, spans: spans, k: days.length, stores: stores, cats: cats, asOf: asOf, hasLy: hasLy };
   }
 
   /** 1枚のシートを組む（値と式・書式）。返す: { name, rows, merges, breaks, printArea, printTitles, head, tail } */
@@ -262,7 +264,7 @@
       merges.push('C' + r + ':D' + r);
       if (!full) return;
       put(r, COL.L, '計画'); put(r, COL.M, mLabel); fit(r, COL.M, mLabel); // 「11/27-11/30」のように長いまとめの見出しは縮小
-      g.days.forEach(function (d, i) { put(r, COL.d0 + i, md(d)); });
+      g.spans.forEach(function (ds, i) { if (ds.length > 1) { var t = md(ds[0]) + '-' + md(ds[ds.length - 1]); put(r, COL.d0 + i, t); fit(r, COL.d0 + i, t); } else put(r, COL.d0 + i, md(ds[0])); });
       put(r, COL.W, '消化率'); put(r, COL.X, '残数');
       if (lyOn) { put(r, COL.Y, '消化率'); put(r, COL.Z, '差(pt)'); put(r, COL.AA, '計画'); put(r, COL.AB, '売れた数'); }
     }
@@ -405,7 +407,7 @@
     sheets.forEach(function (s, i) { names.push({ name: '_xlnm.Print_Area', sheet: i, ref: s.printArea }); names.push({ name: '_xlnm.Print_Titles', sheet: i, ref: s.printTitles }); });
     var bytes = await P.pack({ sheets: out, styles: ctx.sty.xml(), theme: tpl.theme, sst: sst, names: names, active: 0 }, { when: opts.when });
     var upto = g.asOf ? ' ' + Number(g.asOf.slice(5, 7)) + '月' + Number(g.asOf.slice(8, 10)) + '日まで' : '';
-    return { bytes: bytes, fileName: '消化率表 ' + opts.area + plan.name + upto + '.xlsx', sheets: sheets.map(function (s) { return s.name; }), formulas: nf, asOf: g.asOf, days: g.days, mDays: g.mDays,
+    return { bytes: bytes, fileName: '消化率表 ' + opts.area + plan.name + upto + '.xlsx', sheets: sheets.map(function (s) { return s.name; }), formulas: nf, asOf: g.asOf, days: g.days, spans: g.spans, mDays: g.mDays,
       trace: sheets.map(function (s) { return { name: s.name, k: g.k, rows: Array.from(s.rows.entries()).map(function (x) { return [x[0], x[1].tpl]; }), fit: s.fit, tall: s.tall, fmt: s.fmt, colMap: s.colMap }; }) };
   }
 
