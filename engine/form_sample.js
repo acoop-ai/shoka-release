@@ -312,7 +312,7 @@
         r += 2;
       });
       var b = r - 1;
-      rowAt(r, T.subQ); rowAt(r + 1, T.subA); put(r, 11, '数量'); put(r + 1, 11, '金額');
+      rowAt(r, T.subQ); rowAt(r + 1, T.subA); put(r, 4, cat.name + '計'); put(r, 11, '数量'); put(r + 1, 11, '金額'); // 何のカテゴリの計か（PO 12/15）
       for (var c = COL.L; c <= lastDay; c++) {
         var rg = cn(c) + a + ':' + cn(c) + b, wrap = c === COL.L ? function (f) { return f; } : function (f) { return cnt0(rg, f); };
         fx(r, c, wrap('SUMIF($K$' + a + ':$K$' + b + ',"数量",' + rg + ')'));
@@ -329,9 +329,9 @@
       rowAt(r, T.catGap); r++;
       if (ci > 0 && htSum(pageStart, r - 1) > PAGE_PT) { breaks.push(top - 1); pageStart = top; }
     });
-    // 部門の合計（一覧の終わり・カテゴリの小計の足し上げ）
+    // 部門の全計（一覧の終わり・カテゴリの小計の足し上げ・名前は PO 12/15「一番下は全計」）
     var totR = r;
-    rowAt(r, T.subQ); rowAt(r + 1, T.subA); put(r, 4, '合計'); put(r, 11, '数量'); put(r + 1, 11, '金額');
+    rowAt(r, T.subQ); rowAt(r + 1, T.subA); put(r, 4, '全計'); put(r, 11, '数量'); put(r + 1, 11, '金額');
     var refs = function (c, half) { return subRows.map(function (x) { return A(c, x + half); }).join(','); };
     var totCols = [COL.L].concat(rangeOf(COL.M, lastDay)).concat(lyOn ? [COL.AA, COL.AB] : []);
     totCols.forEach(function (c) {
