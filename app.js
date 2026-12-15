@@ -7,7 +7,7 @@
   'use strict';
   var C = window.APP_CONFIG || {};
   var S = window.Shoka, F = window.ShokaFormSample, FS = window.ShokaFormShan, BK = window.BumonBook, V = window.BumonView, X = window.YakuinXlsx;
-  var APP_BUILD = 'shoka-web-0.4.2'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
+  var APP_BUILD = 'shoka-web-0.4.3'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
   var SESSION_KEY = 'shoka-session-v1';
   var PUT_MAX = 40, PUT_MAX_CHARS = 3000000; // 1回で窓口に送る本数・字数（窓口の REC_MAX_PUT・REQUEST_MAX_CHARS の内側）
   var AREAS = ['首都圏', '北関東'];
@@ -698,8 +698,8 @@
   }
 
   function closeSide() { $('side').classList.remove('open'); $('menu').setAttribute('aria-expanded', 'false'); }
-  /** 画面のその場所へ（たたんである所は開く・左の目次は狭い画面なら引き出す・隠れている部品は、それを持つ段へ）。着いた所を光らせる */
-  function jumpTo(id) {
+  /** 画面のその場所へ（たたんである所は開く・左の目次は狭い画面なら引き出す・隠れている部品は、それを持つ段へ）。光らせるのは利用ガイドから飛んだときだけ（左の目次で選んだ所は光らせない・PO 12/15） */
+  function jumpTo(id, light) {
     var el = $(id); if (!el) return;
     if (el.tagName === 'DETAILS') el.open = true;
     if (el.closest('#side')) {
@@ -709,20 +709,22 @@
       if (el.closest('[hidden]') || !el.getClientRects().length) el = el.closest('section.screen') || el;
       window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 64 - 8);
     }
-    lightUp(el);
+    if (light) lightUp(el); else unlit();
   }
-  /** 着いた所を光らせる: 次に押すかキーを打つまで光ったまま（長くても10秒）。時間だけで消すと、目を向ける前に消えて見落とす（PO 12/15） */
+  /** 着いた所を光らせる: 薄い黄色の枠が 10 秒ゆっくり点滅（PO 12/15）。続けて飛んだら前の所は消して、新しい所を初めから */
   var lit = { el: null, timer: null };
-  function unlit() {
-    var e = lit.el; if (!e) return; lit.el = null; clearTimeout(lit.timer);
-    document.removeEventListener('pointerdown', unlit, true); document.removeEventListener('keydown', unlit, true);
-    e.classList.remove('lit'); e.classList.add('lit-off'); setTimeout(function () { e.classList.remove('lit-off'); }, 700);
-  }
+  function unlit() { var e = lit.el; if (!e) return; lit.el = null; clearTimeout(lit.timer); e.classList.remove('lit'); }
   function lightUp(el) {
     unlit();
-    el.classList.remove('lit-off', 'lit'); void el.offsetWidth; el.classList.add('lit'); lit.el = el;
-    lit.timer = setTimeout(unlit, 10000);
-    setTimeout(function () { if (lit.el !== el) return; document.addEventListener('pointerdown', unlit, true); document.addEventListener('keydown', unlit, true); }, 0); // 飛ぶのに押した分では消さない
+    // 枠の外の光りは、横に送る枠（overflow）に切られて見えない（入っている日の表＝枠いっぱいの表・PO 12/15）→ 切る枠のほうを光らせる
+    var r = el.getBoundingClientRect();
+    for (var p = el.parentElement; p && p !== document.body && !(p.matches && p.matches('section.screen')); p = p.parentElement) {
+      var cs = getComputedStyle(p); if (cs.overflowX === 'visible' && cs.overflowY === 'visible') continue;
+      var pr = p.getBoundingClientRect();
+      if (pr.left > r.left - 6 || pr.right < r.right + 6 || pr.top > r.top - 6 || pr.bottom < r.bottom + 6) { el = p; r = pr; }
+    }
+    el.classList.remove('lit'); void el.offsetWidth; el.classList.add('lit'); lit.el = el;
+    lit.timer = setTimeout(unlit, 10200);
   }
   function spySide() {
     var cur = window.scrollY + 120 >= $('view').offsetTop ? 'view' : 'intake';
@@ -801,7 +803,7 @@
   function guideGo(target) {
     guide.from = guideSpy();
     st.hist.push(Object.assign(snapshot(), { guide: guide.from })); if (st.hist.length > 50) st.hist.shift(); $('back').disabled = false;
-    closeGuide(); jumpTo(target); $('guideBack').hidden = false;
+    closeGuide(); jumpTo(target, true); $('guideBack').hidden = false;
   }
   function wireGuide() {
     var g = $('guide');
