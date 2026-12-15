@@ -139,7 +139,8 @@ table.xl .sp { position: absolute; top: 0; bottom: 0; display: flex; padding: 0 
 table.xl .sp.l { left: 0; } table.xl .sp.r { right: 0; justify-content: flex-end; }
 table.xl .sp.vb { align-items: flex-end; } table.xl .sp.vc { align-items: center; } table.xl .sp.vt { align-items: flex-start; }
 table.xl td.fz { position: sticky; z-index: 2; }
-.xlpane.nofz table.xl td.fz { position: static; }   /* 狭い画面: 止める列が窓の 6 割より広いときは止めない */
+.xlpane.nofz table.xl td.fz:not(.st) { position: static; }   /* 狭い画面: 止める列が窓の 6 割より広いときは止めない */
+.xlpane.nofz table.xl td.fz.st { left: auto !important; }   /* 上の止める行の左の部分は、行だけ止める（列を止めないときも、見出しの行は上に残す・0.3.2） */
 table.xl td.st { position: sticky; z-index: 3; }
 table.xl td.st.ov { z-index: 4; }
 table.xl td.st.fz { z-index: 5; }
