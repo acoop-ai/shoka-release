@@ -305,6 +305,25 @@
     return x;
   }
 
+  /** 文字の一覧（xl/sharedStrings.xml）があるのに、本のつながり（rels）と型（[Content_Types].xml）に無ければ足す。
+   *  Excel 以外で作った本（openpyxl など＝文字をその場で書き、一覧を持たない）に字を足したとき、無いと Excel が開けない。Excel で保存した本はどちらもある＝何も変えない */
+  function ensureSstParts(files) {
+    if (!files.has('xl/sharedStrings.xml')) return;
+    var td = new TextDecoder('utf-8'), enc = new TextEncoder();
+    var rp = 'xl/_rels/workbook.xml.rels';
+    var rels = files.has(rp) ? td.decode(files.get(rp)) : null;
+    if (rels !== null && !/<Relationship\b[^>]*\bType="[^"]*\/sharedStrings"/.test(rels)) {
+      var mx = 0, re = /\bId="rId(\d+)"/g, m;
+      while ((m = re.exec(rels))) mx = Math.max(mx, Number(m[1]));
+      rels = rels.replace('</Relationships>', '<Relationship Id="rId' + (mx + 1) + '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/></Relationships>');
+      files.set(rp, enc.encode(rels));
+    }
+    var ct = files.has('[Content_Types].xml') ? td.decode(files.get('[Content_Types].xml')) : null;
+    if (ct !== null && !/<Override\b[^>]*\bPartName="\/xl\/sharedStrings\.xml"/i.test(ct)) {
+      files.set('[Content_Types].xml', enc.encode(ct.replace('</Types>', '<Override PartName="/xl/sharedStrings.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/></Types>')));
+    }
+  }
+
   /** 書き換えた本を xlsx の bytes にする */
   async function saveBook(book, opts) {
     opts = opts || {};
@@ -313,6 +332,7 @@
     files.set(book.sheetPath, enc.encode(book.sheet.toXml()));
     files.set('xl/styles.xml', enc.encode(book.styles.toXml()));
     if (book.sstXml !== null || (book.sstAdded && book.sstAdded.length)) files.set('xl/sharedStrings.xml', enc.encode(sstXmlOut(book)));
+    ensureSstParts(files);
     if (opts.dropCalcChain && files.has('xl/calcChain.xml')) {
       files.delete('xl/calcChain.xml');
       var td = new TextDecoder();
@@ -336,6 +356,6 @@
     return Zip.writeZip(list, { compress: true });
   }
 
-  var api = { openBook: openBook, saveBook: saveBook, recompress: recompress, gridOf: gridOf, valueOf: valueOf, addSst: addSst, sstXmlOut: sstXmlOut, colIndex: colIndex, colName: colName, splitRef: splitRef, rangeOf: rangeOf, esc: esc, unesc: unesc, attrsOf: attrsOf, SheetModel: SheetModel, fail: fail };
+  var api = { openBook: openBook, saveBook: saveBook, recompress: recompress, gridOf: gridOf, valueOf: valueOf, addSst: addSst, sstXmlOut: sstXmlOut, ensureSstParts: ensureSstParts, colIndex: colIndex, colName: colName, splitRef: splitRef, rangeOf: rangeOf, esc: esc, unesc: unesc, attrsOf: attrsOf, SheetModel: SheetModel, fail: fail };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.YakuinXlsx = api;
 })(typeof window !== 'undefined' ? window : globalThis);

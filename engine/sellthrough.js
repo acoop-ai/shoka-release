@@ -1,6 +1,7 @@
 // 年末商品の消化率表 — 計算の部品（ブラウザと Node で同じ）。
 //   readActual: 単品別店舗別実績（xlsx）を読む（日付・処理日時・単品指定・店舗指定・売れた数と金額）
-//   Ledger: 入れた実績の束。同じ日×同じ商品は「処理日時の新しいファイル」が勝つ。単品指定にある商品で行が無い＝その日は売れていない（0）。
+//   Ledger: 入れた実績の束。同じ日×同じ商品は「処理日時の新しいファイル」が勝つ。取り出した商品で行が無い＝その日は売れていない（0）。
+//           取り出した商品＝見出しの単品指定＋行のある商品（見出しに無い行があれば、同じ見出しの帳票で行のあった商品も）。
 //           どのファイルにも無い日×商品＝まだ入っていない（未）。
 //   buildView: 計画の本の1つの商品群について、カテゴリ・商品・店 × 日 の表を作る（今年と前年の同じ日）。
 (function (root) {
@@ -99,21 +100,52 @@
   // ---------- 入れた実績の束 ----------
   // rec = readActual の結果＋{ name, size, added（入れた時刻）}
   function Ledger(recs) { this.recs = (recs || []).slice(); this._index(); }
+  // 見出しの「単品指定」に無い商品の行がある帳票（2026-12-17 本番: 見出しは 99 品・行は 288 品）は、見出しが取り出した商品の全部を表していない。
+  // その帳票の商品＝見出しの商品＋行のある商品＋同じ見出しの帳票で1日でも行があった商品（同じ取り出し方なら同じ商品を取り出している）。
+  function askedKey(rec) { return rec.asked ? rec.asked.join(',') : ''; }
+  function extraOf(recs) {
+    var extra = new Map(); // 見出しの印 → Set(JAN)
+    var askedSets = new Map(); // 見出しの印 → Set(見出しの JAN)（同じ見出しは1回だけ作る）
+    recs.forEach(function (rec) {
+      if (!rec.asked || rec.from !== rec.to) return;
+      var k = askedKey(rec);
+      if (!askedSets.has(k)) askedSets.set(k, new Set(rec.asked));
+      var a = askedSets.get(k); var s = null; var last = '';
+      for (var i = 0; i < rec.facts.length; i++) {
+        var j = rec.facts[i][0];
+        if (j === last || a.has(j)) continue; // 行は JAN の順に並んでいる＝同じ JAN は続く
+        last = j;
+        if (!s) { if (!extra.has(k)) extra.set(k, new Set()); s = extra.get(k); }
+        s.add(j);
+      }
+    });
+    return extra;
+  }
+  /** この1本が取り出した商品（JAN の一覧）。行が無い商品＝その日は売れていない（0）。 */
+  function coveredJans(rec, extra) {
+    var s = new Set(rec.facts.map(function (f) { return f[0]; }));
+    if (!rec.asked) return Array.from(s);
+    rec.asked.forEach(function (j) { s.add(j); });
+    var more = extra.get(askedKey(rec));
+    if (more) more.forEach(function (j) { s.add(j); });
+    return Array.from(s);
+  }
   Ledger.prototype._index = function () {
     var cover = new Map(); // 日 → Map(JAN → rec)
     var byRec = new Map(); // rec → Map(JAN → Map(店 → [数, 金]))
     var usable = this.recs.filter(function (x) { return x.from === x.to; })
       .sort(function (a, b) { return a.processed < b.processed ? -1 : a.processed > b.processed ? 1 : ((a.added || '') < (b.added || '') ? -1 : (a.added || '') > (b.added || '') ? 1 : 0); });
+    var extra = extraOf(usable);
     usable.forEach(function (rec) {
       var m = new Map();
       rec.facts.forEach(function (f) { if (!m.has(f[0])) m.set(f[0], new Map()); var s = m.get(f[0]); var p = s.get(f[1]) || [0, 0]; s.set(f[1], [p[0] + f[2], p[1] + f[3]]); });
       byRec.set(rec, m);
-      var jans = rec.asked || Array.from(m.keys());
+      var jans = coveredJans(rec, extra);
       if (!cover.has(rec.from)) cover.set(rec.from, new Map());
       var cv = cover.get(rec.from);
       jans.forEach(function (j) { cv.set(j, rec); }); // 処理日時の新しい物が後から上書き＝勝つ
     });
-    this.cover = cover; this.byRec = byRec;
+    this.cover = cover; this.byRec = byRec; this.extra = extra;
   };
   /** その日×商品×店の [数, 金]。まだ入っていなければ null（入っていて行が無い＝売れていない＝[0,0]）。 */
   Ledger.prototype.get = function (date, jan, code, areaOfCode) {
@@ -133,7 +165,7 @@
     var same = this.recs.find(function (x) { return x.hash === rec.hash; });
     if (same) return { state: '同じ', note: '同じ中身がもう入っています（' + same.name + '）。' };
     var cv = this.cover.get(rec.from);
-    var jans = rec.asked || Array.from(new Set(rec.facts.map(function (f) { return f[0]; })));
+    var jans = coveredJans(rec, extraOf(this.recs.concat([rec])));
     var older = 0, newer = 0;
     if (cv) jans.forEach(function (j) { var o = cv.get(j); if (!o) return; if (o.processed <= rec.processed) older++; else newer++; });
     var day = md(rec.from) + (y === planYear - 1 ? '（前年）' : '');
@@ -204,8 +236,10 @@
     codes.forEach(function (c) { var s = stores.get(c); var nd = emptyNode(s.short, 'store', n); nd.code = c; nd.area = s.area; storeMap.set(c, nd); });
     var storeCat = new Map(); // 店 → Map(カテゴリ → 節)
     codes.forEach(function (c) { storeCat.set(c, new Map()); });
-    var notAsked = []; // 実績の単品指定に入っていない商品（今年の実績がある日のうち、1日でも）
+    var notAsked = []; // 取り出しに入っていない商品（その日の実績は入っているのに、この商品が無い日が1日でも）
+    var missDays = {}; // まだ1本も入っていない日（数えるはずの日のうち）
     plan.items.forEach(function (it) {
+      var askMiss = false;
       var itemNode = emptyNode(it.name, 'item', n); itemNode.item = it;
       var lyRow = ly[it.jan] || {};
       codes.forEach(function (code) {
@@ -230,7 +264,7 @@
             if (asOf && d <= asOf && (!cellFirst || d >= cellFirst)) {
               cell.slots[i]++; // 数えるはずの 日×商品×店（miss と比べて「全部まだ」を見分ける）
               var got = ledger.get(d, it.jan, code, area);
-              if (got === null) cell.miss[i]++;
+              if (got === null) { cell.miss[i]++; if (ledger.cover.has(d)) askMiss = true; else missDays[d] = 1; }
               else { cell.q[i] += got[0]; cell.a[i] += got[1]; if (got[0]) sold = true; }
             }
             var lyGot = ledger.get(lastYear(d), it.jan, code, area);
@@ -253,7 +287,7 @@
       });
       if (itemNode.plan || itemNode.q.some(Boolean) || itemNode.lyPlan) {
         catMap.get(it.category).children.push(itemNode);
-        if (asOf && itemNode.miss.some(Boolean)) notAsked.push(it);
+        if (asOf && askMiss) notAsked.push(it);
       }
     });
     codes.forEach(function (c) {
@@ -268,7 +302,7 @@
       return an;
     });
     var cats = plan.categories.map(function (c) { return catMap.get(c); }).filter(function (x) { return x.children.length; });
-    return { cols: cols, before: before, nb: nb, asOf: asOf, begin: begin, end: end, start: start, cats: cats, areas: areaNodes, total: total, notAsked: notAsked };
+    return { cols: cols, before: before, nb: nb, asOf: asOf, begin: begin, end: end, start: start, cats: cats, areas: areaNodes, total: total, notAsked: notAsked, missDays: Object.keys(missDays).sort() };
   }
   /** 列 i までの累計 */
   function cum(arr, i) { var s = 0; for (var k = 0; k <= i; k++) s += arr[k]; return s; }

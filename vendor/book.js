@@ -18,6 +18,11 @@
   var CM_CT = 'application/vnd.openxmlformats-officedocument.spreadsheetml.comments+xml';
   var VML_CT = 'application/vnd.openxmlformats-officedocument.vmlDrawing';
   var REL_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
+  var VT_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes';
+  /** 根の要素（<name ...>）に xmlns:pfx が無ければ足す。Excel で保存した本は根にある＝何も変えない（openpyxl は r を <sheet> の中・vt は宣言なし） */
+  function withRootNs(xml, name, pfx, ns) {
+    return xml.replace(new RegExp('<' + name + '\\b[^>]*>'), function (tag) { return new RegExp('\\sxmlns:' + pfx + '=').test(tag) ? tag : '<' + name + ' xmlns:' + pfx + '="' + ns + '"' + tag.slice(name.length + 1); });
+  }
   // シートの中で legacyDrawing より後ろに来る物（この前に入れる）
   var AFTER_LEGACY = ['legacyDrawingHF', 'drawingHF', 'picture', 'oleObjects', 'controls', 'webPublishItems', 'tableParts', 'extLst'];
   function fail(msg) { return X.fail(msg); }
@@ -297,6 +302,7 @@
         if (/<calcPr\b/.test(w)) w = w.replace(/<calcPr\b([^>]*?)\s*(\/?)>/, function (all, at, sl) { return '<calcPr' + at.replace(/\s+fullCalcOnLoad="[^"]*"/, '') + ' fullCalcOnLoad="1"' + (sl ? '/' : '') + '>'; });
         else w = w.replace('</workbook>', '<calcPr fullCalcOnLoad="1"/></workbook>');
       }
+      w = withRootNs(w, 'workbook', 'r', REL_NS); // 作り直した <sheet> は r:id を使う
       out.set('xl/workbook.xml', te.encode(w));
       // rels: シートを今の並びで・計算の順の表を外す
       var relsOut = Object.keys(relMap).filter(function (id) {
@@ -323,10 +329,13 @@
         var hp = '<HeadingPairs><vt:vector size="2" baseType="variant"><vt:variant><vt:lpstr>ワークシート</vt:lpstr></vt:variant><vt:variant><vt:i4>' + sheets.length + '</vt:i4></vt:variant></vt:vector></HeadingPairs>';
         var tp = '<TitlesOfParts><vt:vector size="' + sheets.length + '" baseType="lpstr">' + sheets.map(function (s) { return '<vt:lpstr>' + X.esc(s.name) + '</vt:lpstr>'; }).join('') + '</vt:vector></TitlesOfParts>';
         app = app.replace(/<HeadingPairs>[\s\S]*?<\/HeadingPairs>/, '').replace(/<TitlesOfParts>[\s\S]*?<\/TitlesOfParts>/, '');
+        app = app.replace(/<Properties\b([^>]*?)\s*\/>/, '<Properties$1></Properties>'); // 中身の無い根（<Properties/>）にも一覧を入れる
         app = /<\/ScaleCrop>/.test(app) ? app.replace('</ScaleCrop>', '</ScaleCrop>' + hp + tp) : app.replace('</Properties>', hp + tp + '</Properties>');
+        app = withRootNs(app, 'Properties', 'vt', VT_NS); // 足した一覧は vt: を使う
         out.set('docProps/app.xml', te.encode(app));
       }
       if (book.sstXml !== null || (book.sstAdded && book.sstAdded.length)) out.set('xl/sharedStrings.xml', te.encode(X.sstXmlOut(book)));
+      X.ensureSstParts(out); // 文字の一覧を新しく作ったら、rels と型にも足す
       out.set('xl/styles.xml', te.encode(book.styles.toXml()));
       var order = ['[Content_Types].xml', '_rels/.rels'];
       var names = Array.from(out.keys()).sort(function (a, b) { var ia = order.indexOf(a), ib = order.indexOf(b); if (ia >= 0 || ib >= 0) return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib); return 0; });

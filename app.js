@@ -7,7 +7,7 @@
   'use strict';
   var C = window.APP_CONFIG || {};
   var S = window.Shoka, F = window.ShokaFormSample, FS = window.ShokaFormShan, BK = window.BumonBook, V = window.BumonView, X = window.YakuinXlsx;
-  var APP_BUILD = 'shoka-web-0.4.4'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
+  var APP_BUILD = 'shoka-web-0.4.5'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
   var SESSION_KEY = 'shoka-session-v1';
   var PUT_MAX = 40, PUT_MAX_CHARS = 3000000; // 1回で窓口に送る本数・字数（窓口の REC_MAX_PUT・REQUEST_MAX_CHARS の内側）
   var AREAS = ['首都圏', '北関東'];
@@ -21,6 +21,13 @@
   function pct(x) { return x == null || !isFinite(x) ? '—' : (x * 100).toFixed(1) + '%'; }
   function pt(x) { if (x == null || !isFinite(x)) return '—'; var v = (x * 100).toFixed(1); return (x > 0 ? '+' : x < 0 ? '−' : '±') + v.replace('-', '') + 'pt'; }
   function md(d) { return Number(d.slice(5, 7)) + '/' + Number(d.slice(8, 10)); }
+  /** 並んだ日をつないで「11/5〜11/30・12/3」の形に */
+  function dayRanges(days) {
+    var out = []; var a = null, b = null;
+    days.forEach(function (d) { if (b && S.addDays(b, 1) === d) { b = d; return; } if (a) out.push(a === b ? md(a) : md(a) + '〜' + md(b)); a = b = d; });
+    if (a) out.push(a === b ? md(a) : md(a) + '〜' + md(b));
+    return out.join('・');
+  }
   function wd(d) { return new Date(d + 'T00:00:00Z').getUTCDay(); }
   function cum(a, i) { return i < 0 ? 0 : S.cum(a, i); }
   function isoOf(t) { return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0'); }
@@ -404,6 +411,9 @@
     }
     // 知らせ（見比べ・直し方を添える）
     var notes = '';
+    if (v.missDays && v.missDays.length) {
+      notes += '<div class="notebox"><b>実績がまだ入っていない日 ' + v.missDays.length + '日</b>（' + esc(dayRanges(v.missDays)) + '・Excel では空き）。その日の単品別店舗別実績を1日ずつ入れると数えられます。</div>';
+    }
     if (v.notAsked.length) {
       notes += '<div class="notebox"><b>実績の取り出しに入っていない商品 ' + v.notAsked.length + '品</b>（Excel では空き）。次の取り出しから「単品指定」に足すと数えられます。' +
         '<details><summary>商品と JAN を見る</summary><ul>' + v.notAsked.map(function (it) { return '<li>' + esc(it.jan) + '　' + esc(it.name) + '</li>'; }).join('') + '</ul>' +
