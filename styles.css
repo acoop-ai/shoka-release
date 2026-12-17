@@ -83,6 +83,8 @@ details.allf > summary { cursor: pointer; font-weight: 600; color: var(--brand);
 details.allf .tools { margin-top: 8px; }
 .tbl { overflow: auto; max-width: 100%; }
 .tbl.fit { width: fit-content; }
+/* 行が増える一覧（入っている実績・記録）は、枠の中で縦に送る＝見出しの行が枠の上に残る（ページを送ると流れていた・ui_check 8・0.4.7） */
+.tbl.box { max-height: min(45vh, 420px); border: 1px solid var(--line); border-radius: 6px; }
 table.t { border-collapse: collapse; font-size: 13px; }
 table.t th, table.t td { border-bottom: 1px solid #eef1f5; padding: 4px 10px; text-align: left; white-space: nowrap; }
 table.t th { background: #f1f5f9; position: sticky; top: 0; }

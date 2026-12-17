@@ -4,6 +4,7 @@
 //   店のシートに入れる値: 計画（納品数の合計）・日ごとの売れた数と金額（店に初めて納める日から・入っていない日は空）。
 //   見本の欄外（印刷の範囲の外）にあったカテゴリ別の合計の別表は作らない（PO 2026-12-14「不要なので削除してよい」）。代わりに一覧の終わりに部門の合計の行。
 //   前年（前年の計画がある商品群だけ）: 残数の右に 前年同日の消化率・差（pt）と、その元の 前年の計画・前年同日までの売れた数（PO 2026-12-15）。
+//   前年の計画が無い商品群: 残数の右に 前年同日までの売れた数・前年比（合計 ÷ 前年同日・100% 以上は青・未満は赤）の2列（PO 2026-12-17）。
 //   名前・規格・メーカーが列に入らないときは、少しなら縮小・長ければ改行して行を高くする（PO 2026-12-15「見切れを無くす」）。
 //   書き出す字の注記（D の金額の行）は、バイヤーの注記だけ（計画表を読んだときの確かめの印は出さない）。
 //   閉店・取扱なしの店×商品は空ける（削らない）。日の列の数は、選んだ始まりの日〜販売の終わり（見本は 8 列）。始まりより前は「まとめ」の1列。
@@ -94,7 +95,7 @@
     function fillXml(s) { var i = fillId(s); return i < fills.length ? fills[i] : addedFills[i - fills.length]; }
     function fillIndex(x) { var i = fills.indexOf(x); if (i >= 0) return i; i = addedFills.indexOf(x); if (i < 0) { addedFills.push(x); i = addedFills.length - 1; } return fills.length + i; }
     function fontPt(s) { var x = xfOf(s); var f = fonts[Number((/fontId="(\d+)"/.exec(x) || [0, 0])[1])] || ''; return Number((/<sz val="([\d.]+)"/.exec(f) || [0, 11])[1]); }
-    function fmt(code) { if (!fmtId.has(code)) { fmtId.set(code, nextFmt); fmts.push('<numFmt numFmtId="' + nextFmt + '" formatCode="' + code.replace(/&/g, '&amp;').replace(/"/g, '&quot;') + '"/>'); nextFmt++; } return fmtId.get(code); }
+    function fmt(code) { if (!fmtId.has(code)) { fmtId.set(code, nextFmt); fmts.push('<numFmt numFmtId="' + nextFmt + '" formatCode="' + code.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '"/>'); nextFmt++; } return fmtId.get(code); }
     /** opt: { wrap, shrink, vcenter, left, center, fmt（表示形式の字） } → 新しい書式の番号 */
     function variant(s, opt) {
       s = s || 0; var key = s + '|' + JSON.stringify(opt); if (cache.has(key)) return cache.get(key);
@@ -195,18 +196,20 @@
         var cell = { blank: blank, plan: dl.length ? dl.reduce(function (t, x) { return t + x[1]; }, 0) : null, q: [], a: [] };
         colsDays.forEach(function (ds, i) { var g = blank ? null : sumCol(it.jan, code, ds, first); cell.q[i] = g ? g[0] : null; cell.a[i] = g ? g[1] : null; });
         // 前年（画面と同じ決まり）: 前年の計画と前年の数の両方がある所だけ。前年同日まで＝同じ月日の列（今年の実績がある最後の日まで）の前年の数
-        cell.lyPlan = null; cell.lySame = null;
+        cell.lyPlan = null; cell.lySame = null; cell.lyS = null;
         var lp = !blank && ly[it.jan] && ly[it.jan][code];
         if (lp) {
           var lyAny = false, lyq = 0;
           flatDays.forEach(function (d) { var got = ledger.get(S.lastYear(d), it.jan, code, opts.area); if (got) { lyAny = true; if (asOf && d <= asOf) lyq += got[0]; } });
           if (lyAny) { cell.lyPlan = lp; cell.lySame = asOf ? lyq : null; }
         }
+        // 前年の計画が無い商品群: 前年同日までの売れた数（計画か今年の売れた数がある所だけ・前年に行の無い所は空＝画面の buildView と同じ。PO 12/17）
+        if (!hasLy && !blank && ((cell.plan || 0) > 0 || cell.q.some(function (x) { return !!x; }))) cell.lyS = S.lySame(ledger, it.jan, code, opts.area, flatDays, asOf);
         cells.set(it.jan, cell);
       });
       return { code: code, name: s.short, cells: cells };
     });
-    return { v: v, mDays: mDays, days: days, spans: spans, k: days.length, stores: stores, cats: cats, asOf: asOf, hasLy: hasLy };
+    return { v: v, mDays: mDays, days: days, spans: spans, k: days.length, stores: stores, cats: cats, asOf: asOf, hasLy: hasLy, lyMode: hasLy ? 'plan' : 'same' };
   }
 
   /** 1枚のシートを組む（値と式・書式）。返す: { name, rows, merges, breaks, printArea, printTitles, head, tail } */
@@ -215,12 +218,18 @@
     var k = g.k; var lastCol = 26 + 2 * k;
     var COL = { L: 12, M: 13, d0: 14, V: 14 + k, W: 15 + k, X: 16 + k, Y: 17 + k, Z: 18 + k, AA: 19 + k, AB: 20 + k }; // 右の空いた列（見本の AP まで）は書式だけ写す
     var lastDay = COL.d0 + k - 1;
-    var lyOn = g.hasLy, lastUse = lyOn ? COL.AB : COL.X;
+    var lyOn = g.hasLy; // 前年の計画がある商品群（おせち）: 前年同日の消化率・差・前年の計画・前年同日の売れた数（4列）
+    var lySOn = !g.hasLy; // 前年の計画が無い商品群: 前年同日の売れた数（Y）・前年比（Z）の2列（PO 12/17）
+    var lastUse = lyOn ? COL.AB : lySOn ? COL.Z : COL.X;
     var sty = ctx.sty;
     var rows = new Map(); var merges = []; var breaks = [];
     var fitCells = [], tallRows = [], fmtCells = [], centerCells = [];
-    /** 作る列 → 書式と幅を写すひな形の列（前年の列: 消化率と差＝見本の消化率の列・前年の計画と売れた数＝計画の列） */
-    function srcCol(c) { if (lyOn && c >= COL.Y && c <= COL.AB) return c <= COL.Z ? tplCol(COL.W, k) : COL.L; return tplCol(c, k); }
+    /** 作る列 → 書式と幅を写すひな形の列（前年の列: 消化率と差・前年比＝見本の消化率の列・前年の計画と売れた数＝計画の列） */
+    function srcCol(c) {
+      if (lyOn && c >= COL.Y && c <= COL.AB) return c <= COL.Z ? tplCol(COL.W, k) : COL.L;
+      if (lySOn && (c === COL.Y || c === COL.Z)) return c === COL.Y ? COL.L : tplCol(COL.W, k);
+      return tplCol(c, k);
+    }
     function rowAt(r, tr) {
       var src = t.rows.get(tr) || { attrs: '', cells: new Map() };
       var hl = kind === 'store' ? tpl.area.rows.get(tr) : null; // 店のシートも、消化率・残数の列はエリア計と同じ塗り（PO 12/17・見本は店のシートだけ塗りが無い）
@@ -261,6 +270,12 @@
       fx(q, COL.Z, 'IF(OR(' + A(COL.W, q) + '="",' + A(COL.Y, q) + '=""),"",' + A(COL.W, q) + '-' + A(COL.Y, q) + ')');
       var zc = cellOf(q, COL.Z); zc.s = sty.variant(zc.s, { fmt: ZFMT }); fmtCells.push(q + ':' + COL.Z);
     }
+    // 前年比（今年の売れた数 ÷ 前年同日までの売れた数・100 倍の数）: 100% 以上＝青・未満＝赤（3つの段の1つめと2つめに条件＝0 にも色・マイナスの字も出る。しきいは表示の丸めに合わせて 99.95）
+    var RFMT = '[Red][<99.95]0.0"%";[Blue][>=99.95]0.0"%";0.0"%"';
+    function ratioF(q) {
+      fx(q, COL.Z, 'IF(N(' + A(COL.Y, q) + ')=0,"",' + A(COL.V, q) + '/' + A(COL.Y, q) + '*100)'); // 前年が空か 0 なら空
+      var zc = cellOf(q, COL.Z); zc.s = sty.variant(zc.s, { fmt: RFMT }); fmtCells.push(q + ':' + COL.Z);
+    }
     var PCT = '0.00"%"'; // 消化率に % を付ける（値は今までどおり 100 倍の数・見本の 0.00 に字を足すだけ・PO 12/17）
     function pct(q, c) { var cell = cellOf(q, c); cell.s = sty.variant(cell.s, { fmt: PCT }); fmtCells.push(q + ':' + c); }
     function rateW(q) { fx(q, COL.W, 'IF(' + A(COL.L, q) + '=0,"",' + A(COL.V, q) + '/' + A(COL.L, q) + '*100)'); pct(q, COL.W); }
@@ -289,6 +304,7 @@
       g.spans.forEach(function (ds, i) { day(COL.d0 + i, ds.length > 1 ? md(ds[0]) + '-' + md(ds[ds.length - 1]) : md(ds[0])); });
       put(r, COL.W, '消化率'); put(r, COL.X, '残数');
       if (lyOn) { put(r, COL.Y, '消化率'); put(r, COL.Z, '差(pt)'); put(r, COL.AA, '計画'); put(r, COL.AB, '売れた数'); }
+      if (lySOn) { put(r, COL.Y, '売れた数'); put(r, COL.Z, '前年比'); }
     }
     var r = 7; var no = 0; var subRows = []; var pageStart = 7;
     g.cats.forEach(function (cat, ci) {
@@ -296,6 +312,7 @@
       if (ci === 0) {
         rowAt(5, T.cat1Title); put(5, 2, cat.name); merges.push('B5:I5'); put(5, COL.L, name); put(5, COL.V, '合計');
         if (lyOn) { put(5, COL.Y, '前年同日'); put(5, COL.Z, '前年との'); put(5, COL.AA, '前年'); put(5, COL.AB, '前年同日'); }
+        if (lySOn) put(5, COL.Y, '前年同日');
         rowAt(6, T.cat1Head); heads(6, true);
         top = 7;
       } else {
@@ -333,6 +350,10 @@
           else { fx(r, COL.AA, sum3b(COL.AA, r)); fx(r, COL.AB, sum3b(COL.AB, r)); }
           lyF(r);
         }
+        if (lySOn) {
+          if (st) put(r, COL.Y, cell.lyS); else fx(r, COL.Y, sum3b(COL.Y, r)); // 前年に行の無い商品×店は空（0 と見せない）
+          ratioF(r);
+        }
         r += 2;
       });
       var b = r - 1;
@@ -349,6 +370,10 @@
         [COL.AA, COL.AB].forEach(function (c) { var rg = cn(c) + a + ':' + cn(c) + b; fx(r, c, cnt0(rg, 'SUMIF($K$' + a + ':$K$' + b + ',"数量",' + rg + ')')); });
         lyF(r);
       }
+      if (lySOn) {
+        var yr = cn(COL.Y) + a + ':' + cn(COL.Y) + b; fx(r, COL.Y, cnt0(yr, 'SUMIF($K$' + a + ':$K$' + b + ',"数量",' + yr + ')'));
+        ratioF(r);
+      }
       subRows.push(r); r += 2;
       rowAt(r, T.catGap); r++;
       if (ci > 0 && htSum(pageStart, r - 1) > PAGE_PT) { breaks.push(top - 1); pageStart = top; }
@@ -357,10 +382,11 @@
     var totR = r;
     rowAt(r, T.subQ); rowAt(r + 1, T.subA); put(r, 4, '全計'); put(r, 11, '数量'); put(r + 1, 11, '金額');
     var refs = function (c, half) { return subRows.map(function (x) { return A(c, x + half); }).join(','); };
-    var totCols = [COL.L].concat(rangeOf(COL.M, lastDay)).concat(lyOn ? [COL.AA, COL.AB] : []);
+    var lyTot = lyOn ? [COL.AA, COL.AB] : lySOn ? [COL.Y] : [];
+    var totCols = [COL.L].concat(rangeOf(COL.M, lastDay)).concat(lyTot);
     totCols.forEach(function (c) {
       [0, 1].forEach(function (half) {
-        if (half && (c === COL.AA || c === COL.AB)) return;
+        if (half && lyTot.indexOf(c) >= 0) return;
         var f = 'SUM(' + refs(c, half) + ')';
         fx(r + half, c, c === COL.L ? f : 'IF(COUNT(' + refs(c, half) + ')=0,"",' + f + ')');
       });
@@ -369,13 +395,14 @@
     rateW(r);
     fx(r, COL.X, A(COL.L, r) + '-' + A(COL.V, r));
     if (lyOn) lyF(r);
+    if (lySOn) ratioF(r);
     r += 2;
     rowAt(r, T.lastGap);
     if (htSum(pageStart, r) > PAGE_PT && g.cats.length > 1) breaks.push(totR - 1);
     var listEnd = totR + 1;
     function htSum(a, b) { var t2 = 0; for (var i = a; i <= b; i++) t2 += htOf(i); return t2; }
     // 消化率・残数（と前年の消化率・差）の列は、どのシートも4行目から下を塗る（エリア計の見本と同じ見え方・見本に塗りが無いエリアも同じ色で）
-    var hlCols = [COL.W, COL.X].concat(lyOn ? [COL.Y, COL.Z] : []);
+    var hlCols = [COL.W, COL.X].concat(lyOn || lySOn ? [COL.Y, COL.Z] : []); // 前年の計画が無い商品群の 前年同日・前年比 も同じ塗り
     var hlNew = [], hlFill = []; // 確かめ（tests/compare_form.py）に渡す: 塗りのために作ったセル・塗りだけ足したセル
     for (var hr = 4; hr <= r; hr++) {
       if (!rows.has(hr)) continue;
@@ -399,13 +426,16 @@
     var tailDef = t.cols.find(function (x) { return x.min <= 43 && 43 <= x.max; });
     if (tailDef) colXml += '<col min="' + (lastCol + 1) + '" max="256" ' + tailDef.attrs + '/>';
     colXml += '</cols>';
+    // 確かめ（tests/compare_form.py）に渡す: 前年の計画が無い商品群に足した 前年同日・前年比 の列のセル（見本に無い列・見本の計画と消化率の列の書式を写す）
+    var lyCells = [];
+    if (lySOn) rows.forEach(function (row, rr) { [COL.Y, COL.Z].forEach(function (c) { if (row.cells.has(c)) lyCells.push(rr + ':' + c); }); });
     var view = '<sheetViews><sheetView' + (ctx.selected ? ' tabSelected="1"' : '') + ' zoomScale="70" zoomScaleNormal="70" workbookViewId="0">' +
       '<pane xSplit="11" ySplit="6" topLeftCell="L7" activePane="bottomRight" state="frozen"/><selection pane="topRight"/><selection pane="bottomLeft"/><selection pane="bottomRight" activeCell="L7" sqref="L7"/></sheetView></sheetViews>';
     return {
       name: name, rows: rows, merges: merges, breaks: breaks,
       printArea: P.qname(name) + '!$A$1:$' + cn(lastUse) + '$' + listEnd, printTitles: P.qname(name) + '!$1:$6', // 消化率・残数・前年も紙に入れる
-      fit: fitCells, tall: tallRows, fmt: fmtCells, colMap: lyOn ? rangeOf(COL.Y, COL.AB).map(function (c) { return [c, srcCol(c)]; }) : [],
-      hlNew: hlNew, hlFill: hlFill, hlArea: kind === 'store', center: centerCells,
+      fit: fitCells, tall: tallRows, fmt: fmtCells, colMap: lyOn ? rangeOf(COL.Y, COL.AB).map(function (c) { return [c, srcCol(c)]; }) : lySOn ? [[COL.Y, srcCol(COL.Y)], [COL.Z, srcCol(COL.Z)]] : [],
+      hlNew: hlNew, hlFill: hlFill, hlArea: kind === 'store', center: centerCells, lyCells: lyCells,
       head: { sheetPr: t.sheetPr, view: view, sheetFormatPr: t.sheetFormatPr, cols: colXml },
       tail: { phoneticPr: t.phoneticPr, printOptions: t.printOptions, pageMargins: t.pageMargins, pageSetup: t.pageSetup }
     };
@@ -448,7 +478,7 @@
     var bytes = await P.pack({ sheets: out, styles: ctx.sty.xml(), theme: tpl.theme, sst: sst, names: names, active: 0 }, { when: opts.when });
     var upto = g.asOf ? ' ' + Number(g.asOf.slice(5, 7)) + '月' + Number(g.asOf.slice(8, 10)) + '日まで' : '';
     return { bytes: bytes, fileName: '消化率表 ' + opts.area + plan.name + upto + '.xlsx', sheets: sheets.map(function (s) { return s.name; }), formulas: nf, asOf: g.asOf, days: g.days, spans: g.spans, mDays: g.mDays,
-      trace: sheets.map(function (s) { return { name: s.name, k: g.k, rows: Array.from(s.rows.entries()).map(function (x) { return [x[0], x[1].tpl]; }), fit: s.fit, tall: s.tall, fmt: s.fmt, colMap: s.colMap, hlNew: s.hlNew, hlFill: s.hlFill, hlArea: s.hlArea, center: s.center }; }) };
+      trace: sheets.map(function (s) { return { name: s.name, k: g.k, rows: Array.from(s.rows.entries()).map(function (x) { return [x[0], x[1].tpl]; }), fit: s.fit, tall: s.tall, fmt: s.fmt, colMap: s.colMap, hlNew: s.hlNew, hlFill: s.hlFill, hlArea: s.hlArea, center: s.center, lyCells: s.lyCells }; }), lyMode: g.lyMode };
   }
 
   var api = { build: build, loadTemplate: loadTemplate, gather: gather, tplCol: tplCol };
