@@ -4,6 +4,7 @@
 //           取り出した商品＝見出しの単品指定＋行のある商品（見出しに無い行があれば、同じ見出しの帳票で行のあった商品も）。
 //           どのファイルにも無い日×商品＝まだ入っていない（未）。
 //   buildView: 計画の本の1つの商品群について、カテゴリ・商品・店 × 日 の表を作る（今年と前年の同じ日）。
+//   lySame: 前年同日までの売れた数（前年の計画が無い商品群も・画面と Excel で同じ決まり）。
 (function (root) {
   'use strict';
   var Xlsx = (typeof module !== 'undefined' && module.exports) ? require('../vendor/xlsx.js') : root.YakuinXlsx;
@@ -178,10 +179,24 @@
   function emptyNode(label, kind, n) {
     return { label: label, kind: kind, plan: 0, planAmt: 0, lyPlan: 0, neg: 0, deliv: new Array(n).fill(0),
       q: new Array(n).fill(0), a: new Array(n).fill(0), miss: new Array(n).fill(0), slots: new Array(n).fill(0),
-      lyq: new Array(n).fill(0), cmpNow: new Array(n).fill(0), cmpLy: new Array(n).fill(0), lyHasData: false, children: [] };
+      lyq: new Array(n).fill(0), cmpNow: new Array(n).fill(0), cmpLy: new Array(n).fill(0), lyHasData: false,
+      lyS: 0, lySHas: false, children: [] };
+  }
+  /** 前年同日までの売れた数（前年の計画が無くても数える・PO 2026-12-17）: 日の列の日のうち今年の実績の最後の日（asOf）まで、前年の同じ月日の数の和。
+   *  前年の実績にその商品×店が1日も無い＝null（空・0 と見せない）。画面（buildView）と Excel（form_sample.gather）で同じ決まり */
+  function lySame(ledger, jan, code, area, days, asOf) {
+    if (!asOf) return null;
+    var s = 0, any = false;
+    for (var i = 0; i < days.length; i++) {
+      var d = days[i]; if (d > asOf) continue;
+      var got = ledger.get(lastYear(d), jan, code, area);
+      if (got) { any = true; s += got[0]; }
+    }
+    return any ? s : null;
   }
   function addInto(dst, src) {
     dst.plan += src.plan; dst.planAmt += src.planAmt; dst.lyPlan += src.lyPlan; dst.neg += src.neg;
+    dst.lyS += src.lyS; if (src.lySHas) dst.lySHas = true;
     for (var i = 0; i < dst.q.length; i++) {
       dst.q[i] += src.q[i]; dst.a[i] += src.a[i]; dst.miss[i] += src.miss[i]; dst.slots[i] += src.slots[i]; dst.deliv[i] += src.deliv[i];
       dst.lyq[i] += src.lyq[i]; dst.cmpNow[i] += src.cmpNow[i]; dst.cmpLy[i] += src.cmpLy[i];
@@ -196,6 +211,8 @@
    *   売れた数は、店に初めて納める日から数える。消化率の分母＝納品数の合計（plan＝在庫とみなす・見本と同じ）。neg＝残数がマイナスの商品×店の数。
    *   前年の消化率＝前年の計画がある商品×店だけの 前年累計÷前年計画（lyq・lyPlan・前年の見本と同じ）。
    *   前年比＝前年の数が入っている商品×店だけの 今年累計÷前年同日累計（cmpNow・cmpLy）。
+   *   前年同日（lyS・lySHas）＝計画か今年の売れた数がある商品×店の、asOf までの前年の同じ月日の和（lySame・Excel の「前年同日 売れた数」の列と同じ数）。
+   *   lyMissDays＝今年の実績はあるのに、前年の同じ月日にこの商品群の実績が無い日（asOf まで）。
    */
   /** 標準の日の列の始まり（PO 2026-12-15）: 年末の物（12/26 以降まで売る）＝23日までを、クリスマスの物（12/21〜12/25 に売り終わる）＝20日までを、まとめの列にする。
    *  初回の納品がそれより後なら初回の納品から。11月から売る物も、12/1 より前（11月の分）は別の1列 */
@@ -238,10 +255,14 @@
     codes.forEach(function (c) { storeCat.set(c, new Map()); });
     var notAsked = []; // 取り出しに入っていない商品（その日の実績は入っているのに、この商品が無い日が1日でも）
     var missDays = {}; // まだ1本も入っていない日（数えるはずの日のうち）
+    var codeSet = new Set(codes);
+    var oneArea = opts.area && opts.area !== '全部';
     plan.items.forEach(function (it) {
       var askMiss = false;
       var itemNode = emptyNode(it.name, 'item', n); itemNode.item = it;
       var lyRow = ly[it.jan] || {};
+      // 前年同日は Excel の本に載る商品だけ（form_sample.gather と同じ: そのエリアに納める商品）
+      var inBook = !!(oneArea && it.areas && it.areas.indexOf(opts.area) >= 0) || Object.keys(it.deliv || {}).some(function (c) { return codeSet.has(c); });
       codes.forEach(function (code) {
         if (it.blank && it.blank[code]) return; // 閉店・取扱なし＝空ける
         var dl = (it.deliv && it.deliv[code]) || [];
@@ -251,6 +272,7 @@
         var cell = emptyNode('', 'cell', n);
         cell.plan = planQ; cell.planAmt = planQ * (it.price || 0); cell.lyPlan = lyPlan;
         var sold = false; var lyAny = false; var lyq = new Array(n).fill(0);
+        var ls = 0, lsAny = false; // 前年同日（asOf まで）
         // 数え始め＝この店に初めて納める日（PO 2026-12-14「納品日開始・納品数＝在庫数」）。納品日の無い計画は初めから数える
         var cellFirst = null; dl.forEach(function (x) { if (x[0] && (!cellFirst || x[0] < cellFirst)) cellFirst = x[0]; });
         var asOfCol = -1;
@@ -268,10 +290,11 @@
               else { cell.q[i] += got[0]; cell.a[i] += got[1]; if (got[0]) sold = true; }
             }
             var lyGot = ledger.get(lastYear(d), it.jan, code, area);
-            if (lyGot) { lyq[i] += lyGot[0]; lyAny = true; }
+            if (lyGot) { lyq[i] += lyGot[0]; lyAny = true; if (asOf && d <= asOf) { ls += lyGot[0]; lsAny = true; } }
           }
         }
-        if (!planQ && !sold && !lyPlan) return; // 計画も売れた数も無い店は空ける
+        if (!planQ && !sold && !lyPlan) return; // 計画も売れた数も無い店は空ける（前年同日も数えない＝Excel・シャンメリーの形と同じ）
+        if (inBook && lsAny) { cell.lyS = ls; cell.lySHas = true; }
         // 残数（納品数 − 売れた数）がマイナス＝送り込みより前に仕入れを起こしていた、と判定（PO 2026-12-14・見本の残数と同じ）
         if (asOfCol >= 0) { var cq = 0; for (var z = 0; z <= asOfCol; z++) cq += cell.q[z]; if (cq > planQ) cell.neg = 1; }
         if (lyAny) { cell.lyHasData = true; cell.cmpNow = cell.q.slice(); cell.cmpLy = lyq.slice(); }
@@ -302,12 +325,16 @@
       return an;
     });
     var cats = plan.categories.map(function (c) { return catMap.get(c); }).filter(function (x) { return x.children.length; });
-    return { cols: cols, before: before, nb: nb, asOf: asOf, begin: begin, end: end, start: start, cats: cats, areas: areaNodes, total: total, notAsked: notAsked, missDays: Object.keys(missDays).sort() };
+    // 前年の実績が入っていない日（今年はこの商品群の実績がある日のうち、前年の同じ月日にこの商品群の実績が1本も無い日・asOf まで）
+    var lyMissDays = [];
+    var hasAny = function (cv) { return !!cv && janSet.some(function (j) { return cv.has(j); }); };
+    if (asOf) cols.forEach(function (ds) { ds.forEach(function (d) { if (d <= asOf && hasAny(ledger.cover.get(d)) && !hasAny(ledger.cover.get(lastYear(d)))) lyMissDays.push(d); }); });
+    return { cols: cols, before: before, nb: nb, asOf: asOf, begin: begin, end: end, start: start, cats: cats, areas: areaNodes, total: total, notAsked: notAsked, missDays: Object.keys(missDays).sort(), lyMissDays: lyMissDays };
   }
   /** 列 i までの累計 */
   function cum(arr, i) { var s = 0; for (var k = 0; k <= i; k++) s += arr[k]; return s; }
 
-  var api = { readActual: readActual, Ledger: Ledger, StoreIndex: StoreIndex, buildView: buildView, defaultStart: defaultStart, cum: cum,
+  var api = { readActual: readActual, Ledger: Ledger, StoreIndex: StoreIndex, buildView: buildView, defaultStart: defaultStart, cum: cum, lySame: lySame,
     normName: normName, addDays: addDays, lastYear: lastYear, daysBetween: daysBetween };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Shoka = api;
 })(typeof window !== 'undefined' ? window : globalThis);

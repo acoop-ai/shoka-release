@@ -4,6 +4,7 @@
 //   書式（字・罫線・塗り・行の高さ・段の折りたたみ・列の幅・改ページの見え方・印刷の倍率）は、進捗リストから値を抜いたひな形の行と列を写す。
 //   計算で出せる所は式（答えも入れる）。元の表の式の誤りは直す（ほかの商品の入数・納価を指す式・手で打った数・0 で割る所）。
 //   売れた数の数え方は おせちの形と同じ（form_sample.gather: 店に初めて納める日から・来ていない日は空）。一覧の終わりに全計の塊。
+//   前年の計画が無い商品群（いまのシャンメリー）: 消化率の下に「前年同日」（前年の同じ月日までの売れた数・前年に行の無い店は空）と「前年比」（合計 ÷ 前年同日）の2行（PO 2026-12-17）。
 //   日付は「12月21日」の字で書く（見本の表示と同じ字・画面の Excel の表示でもそのまま見える）。
 //   シートに書く字（商品名・店名など）は値（共有の文字）として書く。式はこの部品が組んだ物だけ（データを式に混ぜない）。
 (function (root) {
@@ -19,6 +20,8 @@
   var STORE_COL = 9; // ひな形の店の列（I）。店の列はどれもこの列の書式
   // 消化率: 5割より下は赤い字（元の表の条件付き書式「0.5 より小さい＝赤」と同じ見え方。表示の丸め 0% に合わせて 49.5%）
   var RATE_FMT = '[Red][<0.495]0%;[>=0.495]0%;0%';
+  // 前年比（合計 ÷ 前年同日）: 100% 以上＝青・未満＝赤（3つの段の1つめと2つめに条件・しきいは表示の丸め 0.0% に合わせて 99.95%）
+  var LYR_FMT = '[Red][<0.9995]0.0%;[Blue][>=0.9995]0.0%;0.0%';
   var cn = P.colName;
 
   function fail(msg) { var e = new Error(msg); e.userMessage = msg; return e; }
@@ -126,6 +129,7 @@
     if (!F || !F.gather) throw new Error('form_sample.js を先に読み込んでください（売れた数の数え方を同じにするため）。');
     var tpl = opts.tpl || await loadTemplate(opts.template);
     var g = F.gather(planBook, plan, ledger, opts);
+    var lyRows = g.lyMode === 'same'; // 前年同日・前年比の2行
     var items = []; g.cats.forEach(function (c) { c.items.forEach(function (it) { items.push(it); }); });
     // 計画も売れた数も無い店・商品は出さない（バイヤーの進捗リストと同じ・計画の無い店や計画 0 の商品で列と塊を空けない。PO 12/15）
     var live = function (cell) { return !!cell && !cell.blank && ((cell.plan || 0) > 0 || cell.q.some(function (x) { return !!x; })); };
@@ -176,7 +180,9 @@
       var b = { top: top, code: top, head: top + 1, d0: top + 2, d1: top + 1 + nd };
       b.buy = b.d1 + 1; b.plan = b.buy + 1;
       b.acts = actLabels.map(function (x, k) { return b.plan + 1 + k; });
-      b.total = b.plan + 1 + actLabels.length; b.rest = b.total + 1; b.rate = b.rest + 1; b.sales = b.rate + 1; b.avg = b.sales + 1; b.profit = b.avg + 1; b.gap = b.profit + 1;
+      b.total = b.plan + 1 + actLabels.length; b.rest = b.total + 1; b.rate = b.rest + 1;
+      if (lyRows) { b.lyS = b.rate + 1; b.lyR = b.lyS + 1; b.sales = b.lyR + 1; } else b.sales = b.rate + 1;
+      b.avg = b.sales + 1; b.profit = b.avg + 1; b.gap = b.profit + 1;
       return b;
     }
     /** 仕入の合計・計画数・実績・合計〜粗利の行（式と見出し）。total: 全計の塊（商品の塊を足す） */
@@ -205,6 +211,14 @@
       if (!total) fx(r, COL.cs, A(COL.tot, r) + '/' + A(4, b.d0));
       r = b.rate; rowAt(r, T.rate); put(r, 8, '消化率');
       rangeOf(COL.st0, COL.tot).forEach(function (c) { fx(r, c, 'IF(N(' + A(c, b.plan) + ')=0,"",' + A(c, b.total) + '/' + A(c, b.plan) + ')'); rate(r, c); });
+      if (lyRows) {
+        // 前年同日（商品の塊の店の数は、下の商品の段で入れる）・前年比（前年が空か 0 なら空）。書式は 残数・消化率 の行を写す
+        r = b.lyS; rowAt(r, T.rest); put(r, 8, '前年同日');
+        if (total) eachStore(function (c) { fx(r, c, sumOf(c, 'lyS', true)); });
+        fx(r, COL.tot, rowSumB(r));
+        r = b.lyR; rowAt(r, T.rate); put(r, 8, '前年比');
+        rangeOf(COL.st0, COL.tot).forEach(function (c) { fx(r, c, 'IF(N(' + A(c, b.lyS) + ')=0,"",' + A(c, b.total) + '/' + A(c, b.lyS) + ')'); var cell = cellOf(r, c); cell.s = sty.withFmt(cell.s, LYR_FMT); });
+      }
       r = b.sales; rowAt(r, T.sales); put(r, 8, '売上実績');
       if (total) eachStore(function (c) { fx(r, c, sumOf(c, 'sales', true)); });
       fx(r, COL.tot, rowSum(r));
@@ -245,6 +259,7 @@
         b.acts.forEach(function (ar, k) { put(ar, c, cell ? cell.q[actCols[k]] : null); });
         var amt = null; if (cell) actCols.forEach(function (i) { if (cell.a[i] !== null && cell.a[i] !== undefined) amt = (amt || 0) + cell.a[i]; });
         put(b.sales, c, amt);
+        if (lyRows) put(b.lyS, c, cell ? cell.lyS : null); // 前年に行の無い店は空（0 と見せない）
       });
       blocks.push(b); top = b.gap + 1;
     });
