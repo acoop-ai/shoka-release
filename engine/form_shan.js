@@ -1,10 +1,12 @@
-// シャンメリーの消化率表（バイヤーの「シャンメリー進捗リスト」と同じ形＝日付が縦）を作る部品（外の部品なし・ブラウザと Node で同じ）。
+// 縦の形の消化率表（バイヤーの「シャンメリー進捗リスト」と同じ形＝日付が縦）を作る部品（外の部品なし・ブラウザと Node で同じ）。
+//   この形で作る商品群は下の PLAN_IDS（ここ1か所）。ほかの商品群は おせちの形（form_sample.js）。商品群はそれぞれ別の本のまま（形だけが同じ）。
 //   1冊＝1エリア・1枚のシート。商品ごとの塊を縦に並べ、店は横（正の表の順）:
 //     店の番号 → 見出し → 納品（納品日ごとに1行・ケース）→ 仕入の合計・計画数 → 実績（まとめ＋日ごと）→ 合計・残数・消化率・売上実績・平均単価・粗利
 //   書式（字・罫線・塗り・行の高さ・段の折りたたみ・列の幅・改ページの見え方・印刷の倍率）は、進捗リストから値を抜いたひな形の行と列を写す。
 //   計算で出せる所は式（答えも入れる）。元の表の式の誤りは直す（ほかの商品の入数・納価を指す式・手で打った数・0 で割る所）。
 //   売れた数の数え方は おせちの形と同じ（form_sample.gather: 店に初めて納める日から・来ていない日は空）。一覧の終わりに全計の塊。
-//   前年の計画が無い商品群（いまのシャンメリー）: 消化率の下に「前年同日」（前年の同じ月日までの売れた数・前年に行の無い店は空）と「前年比」（合計 ÷ 前年同日）の2行（PO 2026-12-17）。
+//   区分（計画の本の categories）が2つ以上ある本は、区分の終わりごとに「〇〇計」の塊（バイヤーの年末商材進捗リストの「鏡餅計」「切餅計」と同じ）。区分が1つの本は全計だけ。
+//   前年の計画が無い商品群: 消化率の下に「前年同日」（前年の同じ月日までの売れた数・前年に行の無い店は空）と「前年比」（合計 ÷ 前年同日）の2行（PO 2026-12-17）。
 //   日付は「12月21日」の字で書く（見本の表示と同じ字・画面の Excel の表示でもそのまま見える）。
 //   シートに書く字（商品名・店名など）は値（共有の文字）として書く。式はこの部品が組んだ物だけ（データを式に混ぜない）。
 (function (root) {
@@ -14,6 +16,11 @@
   var P = isNode ? require('./xl_pack.js') : root.ShokaPack;
   var C = isNode ? require('./xl_calc.js') : root.ShokaCalc;
   var F = isNode ? require('./form_sample.js') : root.ShokaFormSample;
+
+  // 縦の形で作る商品群（計画の本の商品群の id＝計画表の部門|商品群）。ほかもこの形にするときは、ここに足すだけ。
+  //   シャンメリー（PO 2026-12-15）・年末商材と鏡餅・切餅（PO 2026-12-21・どれもグロのバイヤーの進捗リストが元＝同じ縦の形）
+  var PLAN_IDS = ['グロ|シャンメリー', 'グロ|年末商材', 'グロ|鏡餅・切餅'];
+  function uses(plan) { return !!plan && PLAN_IDS.indexOf(plan.id) >= 0; }
 
   // ひな形（進捗リストの1つめの塊）の行番号
   var T = { code1: 1, codeN: 19, head: 2, deliv: 3, buy: 4, plan: 5, act0: 6, actMid: 7, actLast: 11, total: 12, rest: 13, rate: 14, sales: 15, avg: 16, profit: 17, gap: 18 };
@@ -32,8 +39,8 @@
 
   /** ひな形を読む → { styles, theme, rows（行→{attrs, cells: 列→書式}）, cols, totalCol, csCol, 頭と尻の設定 } */
   async function loadTemplate(bytes) {
-    var bad = function () { return fail('シャンメリー（進捗リストの形）のひな形ではありません。'); };
-    if (!bytes) throw fail('シャンメリーのひな形がありません。');
+    var bad = function () { return fail('縦の形（シャンメリー進捗リストの形）のひな形ではありません。'); };
+    if (!bytes) throw fail('縦の形（シャンメリー進捗リストの形）のひな形がありません。');
     var zip = Zip.openZip(bytes);
     var td = new TextDecoder();
     var text = async function (n) { return td.decode(await zip.bytes(n)); };
@@ -230,7 +237,24 @@
       rowAt(b.gap, T.gap);
     }
 
-    var blocks = []; var top = 1;
+    var blocks = [], order = [], catBlocks = []; var top = 1; // blocks＝商品の塊・order＝並びの順の全部の塊（改ページ用）
+    var multi = new Set(items.map(function (it) { return it.category; })).size > 1; // 区分が2つ以上＝区分ごとの計の塊も
+    /** 足し上げの塊（区分の計・全計）: parts（商品の塊）を店ごとに足す。おせちの形の「一番下は全計」と同じ */
+    function sumBlock(label, parts) {
+      var tb = layout(top, 1);
+      codeRow(tb.code, false); headRow(tb.head);
+      rowAt(tb.d0, T.deliv); put(tb.d0, 2, label);
+      var sumOf = function (c, key, blankIfNone) {
+        var x = parts.map(function (b) { return A(c, b[key]); }).join(',');
+        return blankIfNone ? 'IF(COUNT(' + x + ')=0,"",SUM(' + x + '))' : 'SUM(' + x + ')';
+      };
+      eachStore(function (c) { fx(tb.d0, c, sumOf(c, 'buy')); });
+      fx(tb.d0, COL.tot, rowSum(tb.d0));
+      lowerRows(tb, true, sumOf);
+      eachStore(function (c) { tb.acts.forEach(function (ar, k) { var x = parts.map(function (b) { return A(c, b.acts[k]); }).join(','); fx(ar, c, 'IF(COUNT(' + x + ')=0,"",SUM(' + x + '))'); }); });
+      order.push(tb); top = tb.gap + 1;
+      return tb;
+    }
     items.forEach(function (it, bi) {
       var irisu = typeof it.irisu === 'number' && it.irisu > 0 ? it.irisu : 1; // 入数の無い商品は 1（数のまま）
       var dates = new Set();
@@ -261,27 +285,20 @@
         put(b.sales, c, amt);
         if (lyRows) put(b.lyS, c, cell ? cell.lyS : null); // 前年に行の無い店は空（0 と見せない）
       });
-      blocks.push(b); top = b.gap + 1;
+      blocks.push(b); order.push(b); catBlocks.push(b); top = b.gap + 1;
+      // 区分の終わり（商品は区分の順に並ぶ＝gather の cats の順）に「〇〇計」（区分が2つ以上の本だけ）
+      var next = items[bi + 1];
+      if (multi && (!next || next.category !== it.category)) { sumBlock(String(it.category || '') + '計', catBlocks); catBlocks = []; }
     });
-    // 全計（一覧の終わり・商品の塊の足し上げ。おせちの形の「一番下は全計」と同じ）
-    var tb = layout(top, 1);
-    codeRow(tb.code, false); headRow(tb.head);
-    rowAt(tb.d0, T.deliv); put(tb.d0, 2, '全計');
-    var sumOf = function (c, key, blankIfNone) {
-      var x = blocks.map(function (b) { return A(c, b[key]); }).join(',');
-      return blankIfNone ? 'IF(COUNT(' + x + ')=0,"",SUM(' + x + '))' : 'SUM(' + x + ')';
-    };
-    eachStore(function (c) { fx(tb.d0, c, sumOf(c, 'buy')); });
-    fx(tb.d0, COL.tot, rowSum(tb.d0));
-    lowerRows(tb, true, sumOf);
-    eachStore(function (c) { tb.acts.forEach(function (ar, k) { var x = blocks.map(function (b) { return A(c, b.acts[k]); }).join(','); fx(ar, c, 'IF(COUNT(' + x + ')=0,"",SUM(' + x + '))'); }); });
+    // 全計（一覧の終わり・商品の塊の足し上げ）
+    var tb = sumBlock('全計', blocks);
     var last = tb.gap;
 
     // 改ページ: 塊を2枚に分けない（1枚に入る高さは、ひな形の用紙・余白・倍率から）
     var defH = Number((/defaultRowHeight="([\d.]+)"/.exec(tpl.sheetFormatPr) || [0, 13.5])[1]);
     var htOf = function (r) { var row = rows.get(r); var m = row && /\bht="([\d.]+)"/.exec(row.attrs); return m ? Number(m[1]) : defH; };
     var PAGE = pagePt(tpl), used = 0;
-    blocks.concat([tb]).forEach(function (b) {
+    order.forEach(function (b) {
       var h = 0; for (var r = b.top; r <= b.gap; r++) h += htOf(r);
       if (used && used + h > PAGE) { breaks.push(b.top - 1); used = 0; }
       used += h;
@@ -319,6 +336,6 @@
     return { bytes: bytes, fileName: '消化率表 ' + opts.area + plan.name + upto + '.xlsx', sheets: [name], formulas: nf, asOf: g.asOf, days: g.days, spans: g.spans, mDays: g.mDays };
   }
 
-  var api = { build: build, loadTemplate: loadTemplate };
+  var api = { build: build, loadTemplate: loadTemplate, uses: uses, PLAN_IDS: PLAN_IDS.slice() };
   if (isNode) module.exports = api; else root.ShokaFormShan = api;
 })(typeof window !== 'undefined' ? window : globalThis);
