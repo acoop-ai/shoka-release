@@ -7,13 +7,14 @@
   'use strict';
   var C = window.APP_CONFIG || {};
   var S = window.Shoka, F = window.ShokaFormSample, FS = window.ShokaFormShan, BK = window.BumonBook, V = window.BumonView, X = window.YakuinXlsx;
-  var APP_BUILD = 'shoka-web-0.5.0'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
+  var APP_BUILD = 'shoka-web-0.5.1'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
   var SESSION_KEY = 'shoka-session-v1';
   // 表の形（PO 2026-12-21）: 店舗向け＝見本 3-1/3-2 の形（店ごとのシート）・本部向け＝バイヤーの進捗リストの縦の形。その人のブラウザが覚え、どの商品群も出力も同じ形
   var FORM_KEY = 'shoka-form-v1';
   var FORMS = [{ v: 'store', t: '店舗向け' }, { v: 'hq', t: '本部向け' }];
   var PUT_MAX = 40, PUT_MAX_CHARS = 3000000; // 1回で窓口に送る本数・字数（窓口の REC_MAX_PUT・REQUEST_MAX_CHARS の内側）
-  var AREAS = ['首都圏', '北関東'];
+  var TPL_AREAS = ['首都圏', '北関東']; // ひな形（店舗向けの書式の見本）を入れるエリア。ほかのエリア（東北 3 エリア）は首都圏のひな形の書式で作る（PO 2026-12-21）
+  var TPL_BASE = '首都圏';
   var WD = ['日', '月', '火', '水', '木', '金', '土'];
   var $ = function (id) { return document.getElementById(id); };
   var st = { session: '', principal: null, book: null, idx: null, tpl: {}, ledger: new S.Ledger([]), ver: 0, planJans: new Set(), dept: null, planId: null, area: '', start: '', sheet: 0, hist: [], wired: false, pick: new Set(), form: loadForm() };
@@ -129,7 +130,7 @@
   function setWorkspace(ws) {
     ws = ws || {};
     st.tpl = {};
-    (ws.templates || []).forEach(function (t) { if (AREAS.indexOf(t.area) >= 0 && typeof t.b64 === 'string') st.tpl[t.area] = { b64: t.b64, info: t.info || {} }; });
+    (ws.templates || []).forEach(function (t) { if (TPL_AREAS.indexOf(t.area) >= 0 && typeof t.b64 === 'string') st.tpl[t.area] = { b64: t.b64, info: t.info || {} }; });
     tplCache = {}; books.clear();
     var b = ws.plan;
     st.ledger = new S.Ledger(Array.isArray(ws.recs) ? ws.recs : [], S.oldsOf(b)); st.ver++; // 旧JAN（計画の本の olds）の数も、その商品の数に足す
@@ -235,7 +236,7 @@
 
   // ---------- 管理（PO だけ） ----------
   function renderAdmin() {
-    var rows = [['計画の本', st.planInfo]].concat(AREAS.map(function (a) { return ['ひな形（' + a + '）', st.tpl[a] ? st.tpl[a].info : null]; }));
+    var rows = [['計画の本', st.planInfo]].concat(TPL_AREAS.map(function (a) { return ['ひな形（' + a + '）', st.tpl[a] ? st.tpl[a].info : null]; }));
     $('tBook').tBodies[0].innerHTML = rows.map(function (r) {
       var i = r[1];
       return '<tr><th scope="row">' + esc(r[0]) + '</th>' + (i ? '<td>' + esc(i.version) + '</td><td class="fname">' + esc(i.name) + '</td><td>' + esc(i.at) + '</td>' : '<td colspan="3" class="miss">まだ入っていません</td>') + '</tr>';
@@ -254,7 +255,7 @@
           await callGAS('replacePlan', { json: text, name: f.name }, rid());
           out.push('計画の本を入れ替えました（' + b.plans.length + ' 商品群）');
         } else if (/\.xlsx$/i.test(f.name)) {
-          var area = AREAS.filter(function (a) { return f.name.indexOf(a) >= 0; })[0];
+          var area = TPL_AREAS.filter(function (a) { return f.name.indexOf(a) >= 0; })[0];
           if (!area) throw new Error('ファイル名にエリア（首都圏・北関東）が入っていません');
           var bytes = new Uint8Array(await f.arrayBuffer());
           await F.loadTemplate(bytes); // 画面で開けるひな形か、先に確かめる
@@ -327,6 +328,12 @@
     if (s.form && s.form !== st.form) { st.form = s.form; saveForm(s.form); }
     $('back').disabled = !st.hist.length; renderAll(); window.scrollTo(0, s.y);
     if (s.guide) openGuide(s.guide); // ガイドから飛んだ所なら、ガイドの元の節へ
+  }
+  /** 計画の本の全部の商品群の、商品のあるエリア（店の並びの順） */
+  function bookAreas() {
+    var has = new Set(); st.book.plans.forEach(function (p) { areasOf(p).forEach(function (a) { has.add(a); }); });
+    var out = []; st.book.stores.slice().sort(function (a, b) { return a.order - b.order; }).forEach(function (s) { if (has.has(s.area) && out.indexOf(s.area) < 0) out.push(s.area); });
+    return out;
   }
   /** 商品のあるエリア（店の並びの順）。本はエリアごとに1冊 */
   function areasOf(p) {
@@ -472,8 +479,9 @@
   var tplCache = {};
   function templateOf(area) {
     if (!tplCache[area]) {
-      var t = st.tpl[area];
-      tplCache[area] = t ? Promise.resolve().then(function () { return F.loadTemplate(b64ToBytes(t.b64)); }) : Promise.reject(new Error('ひな形（' + area + '）がまだ入っていません。管理の画面で入れてください。'));
+      var ta = TPL_AREAS.indexOf(area) < 0 ? TPL_BASE : area; // 東北 3 エリアは首都圏のひな形の書式
+      var t = st.tpl[ta];
+      tplCache[area] = t ? Promise.resolve().then(function () { return F.loadTemplate(b64ToBytes(t.b64)); }) : Promise.reject(new Error('ひな形（' + ta + '）がまだ入っていません。管理の画面で入れてください。'));
       tplCache[area].catch(function () { delete tplCache[area]; });
     }
     return tplCache[area];
@@ -696,6 +704,7 @@
   function outAll() { exportBooks(outBooks(function () { return true; }), '全部門'); }
   // 選んで出力: 部門×商品群×エリアの升に印（開いたときは、見ている本に印）。押した釦のすぐ下に開く
   function renderPick() {
+    var AREAS = bookAreas();
     var h = '<thead><tr><th>部門</th><th>商品群</th>' + AREAS.map(function (a) { return '<th class="c">' + esc(a) + '</th>'; }).join('') + '</tr></thead><tbody>';
     st.book.depts.forEach(function (d) {
       var ps = st.book.plans.filter(function (p) { return p.dept === d; });
