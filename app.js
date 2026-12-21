@@ -7,13 +7,16 @@
   'use strict';
   var C = window.APP_CONFIG || {};
   var S = window.Shoka, F = window.ShokaFormSample, FS = window.ShokaFormShan, BK = window.BumonBook, V = window.BumonView, X = window.YakuinXlsx;
-  var APP_BUILD = 'shoka-web-0.4.8'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
+  var APP_BUILD = 'shoka-web-0.4.9'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
   var SESSION_KEY = 'shoka-session-v1';
+  // 表の形（PO 2026-12-21）: 店舗向け＝見本 3-1/3-2 の形（店ごとのシート）・本部向け＝バイヤーの進捗リストの縦の形。その人のブラウザが覚え、どの商品群も出力も同じ形
+  var FORM_KEY = 'shoka-form-v1';
+  var FORMS = [{ v: 'store', t: '店舗向け' }, { v: 'hq', t: '本部向け' }];
   var PUT_MAX = 40, PUT_MAX_CHARS = 3000000; // 1回で窓口に送る本数・字数（窓口の REC_MAX_PUT・REQUEST_MAX_CHARS の内側）
   var AREAS = ['首都圏', '北関東'];
   var WD = ['日', '月', '火', '水', '木', '金', '土'];
   var $ = function (id) { return document.getElementById(id); };
-  var st = { session: '', principal: null, book: null, idx: null, tpl: {}, ledger: new S.Ledger([]), ver: 0, planJans: new Set(), dept: null, planId: null, area: '', start: '', sheet: 0, hist: [], wired: false, pick: new Set() };
+  var st = { session: '', principal: null, book: null, idx: null, tpl: {}, ledger: new S.Ledger([]), ver: 0, planJans: new Set(), dept: null, planId: null, area: '', start: '', sheet: 0, hist: [], wired: false, pick: new Set(), form: loadForm() };
 
   // ---------- 小さな道具 ----------
   function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
@@ -37,6 +40,9 @@
   function rid() { var a = new Uint8Array(12); crypto.getRandomValues(a); return Array.prototype.map.call(a, function (b) { return (b < 16 ? '0' : '') + b.toString(16); }).join(''); }
   function b64ToBytes(s) { var bin = atob(s); var u = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; }
   function bytesToB64(u) { var s = ''; for (var i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); }
+  function loadForm() { try { return localStorage.getItem(FORM_KEY) === 'hq' ? 'hq' : 'store'; } catch (_) { return 'store'; } }
+  function saveForm(v) { try { localStorage.setItem(FORM_KEY, v); } catch (_) { /* 覚えられない端末では、開いている間だけ */ } }
+  function formName(form) { return form === 'hq' ? '本部向け' : '店舗向け'; }
   function busy(on, msg) { $('busy').hidden = !on; $('busyMsg').textContent = msg || ''; }
 
   // ---------- 窓口 ----------
@@ -125,8 +131,8 @@
     st.tpl = {};
     (ws.templates || []).forEach(function (t) { if (AREAS.indexOf(t.area) >= 0 && typeof t.b64 === 'string') st.tpl[t.area] = { b64: t.b64, info: t.info || {} }; });
     tplCache = {}; books.clear();
-    st.ledger = new S.Ledger(Array.isArray(ws.recs) ? ws.recs : []); st.ver++;
     var b = ws.plan;
+    st.ledger = new S.Ledger(Array.isArray(ws.recs) ? ws.recs : [], S.oldsOf(b)); st.ver++; // 旧JAN（計画の本の olds）の数も、その商品の数に足す
     st.book = b && Array.isArray(b.plans) && Array.isArray(b.stores) ? b : null;
     st.planInfo = ws.planInfo || null;
     st.missing = Array.isArray(ws.missing) ? ws.missing : [];
@@ -141,7 +147,7 @@
     $('main').classList.remove('noplan');
     st.idx = S.StoreIndex(st.book.stores);
     st.planJans = new Set();
-    st.book.plans.forEach(function (p) { p.items.forEach(function (it) { st.planJans.add(it.jan); }); });
+    st.book.plans.forEach(function (p) { p.items.forEach(function (it) { st.planJans.add(it.jan); (Array.isArray(it.olds) ? it.olds : []).forEach(function (o) { st.planJans.add(String(o)); }); }); }); // 旧JAN も窓口へ送る
     $('build').textContent = '計画の本: ' + String(st.book.made || '').replace('T', ' ') + ' 作成・' + st.book.plans.length + ' 商品群';
     if (!plan()) {
       st.dept = st.book.depts[0];
@@ -310,7 +316,7 @@
   function seg(el, items, cur, key) {
     el.innerHTML = items.map(function (x) { return '<button type="button" data-' + key + '="' + esc(x.v) + '" aria-pressed="' + (x.v === cur) + '">' + esc(x.t) + (x.n ? '<span class="n">' + esc(x.n) + '</span>' : '') + '</button>'; }).join('');
   }
-  function snapshot() { return { dept: st.dept, planId: st.planId, area: st.area, start: st.start, sheet: st.sheet, y: window.scrollY }; }
+  function snapshot() { return { dept: st.dept, planId: st.planId, area: st.area, start: st.start, sheet: st.sheet, form: st.form, y: window.scrollY }; }
   function change(fn) {
     st.hist.push(snapshot()); if (st.hist.length > 50) st.hist.shift();
     fn(); $('back').disabled = false; renderAll();
@@ -318,6 +324,7 @@
   function goBack() {
     var s = st.hist.pop(); if (!s) return;
     Object.assign(st, { dept: s.dept, planId: s.planId, area: s.area, start: s.start, sheet: s.sheet });
+    if (s.form && s.form !== st.form) { st.form = s.form; saveForm(s.form); }
     $('back').disabled = !st.hist.length; renderAll(); window.scrollTo(0, s.y);
     if (s.guide) openGuide(s.guide); // ガイドから飛んだ所なら、ガイドの元の節へ
   }
@@ -347,6 +354,7 @@
     seg($('deptTabs'), st.book.depts.map(function (d) { return { v: d, t: d }; }), st.dept, 'dept');
     seg($('planTabs'), st.book.plans.filter(function (x) { return x.dept === st.dept; }).map(function (x) { return { v: x.id, t: x.name, n: x.items.length + '品' }; }), st.planId, 'plan');
     seg($('areaTabs'), areas.map(function (a) { return { v: a, t: a }; }), st.area, 'area');
+    seg($('formTabs'), FORMS, st.form, 'form');
     var v = S.buildView(st.book, p, st.ledger, { area: st.area || '全部', start: st.start || undefined });
     renderStart(p, v);
     renderSideTree();
@@ -428,7 +436,8 @@
       notes += '<div class="notebox"><b>前年の実績がまだ入っていない日 ' + v.lyMissDays.length + '日</b>（' + esc(dayRanges(v.lyMissDays)) + '・前年と比べる数に入っていません）。前年の同じ日の単品別店舗別実績を入れると数えられます。</div>';
     }
     if (v.notAsked.length) {
-      notes += '<div class="notebox"><b>実績の取り出しに入っていない商品 ' + v.notAsked.length + '品</b>（Excel では空き）。次の取り出しから「単品指定」に足すと数えられます。' +
+      var nOld = v.notAsked.filter(function (it) { return /（旧JAN）$/.test(it.name); }).length;
+      notes += '<div class="notebox"><b>実績の取り出しに入っていない商品 ' + v.notAsked.length + '品</b>（Excel では空き' + (nOld ? '・旧JAN ' + nOld + '品は数に入りません' : '') + '）。次の取り出しから「単品指定」に足すと数えられます。' +
         '<details><summary>商品と JAN を見る</summary><ul>' + v.notAsked.map(function (it) { return '<li>' + esc(it.jan) + '　' + esc(it.name) + '</li>'; }).join('') + '</ul>' +
         '<button type="button" class="btn sm" id="copyJan">JAN を写す（' + v.notAsked.length + '品）</button> <span id="copyMsg"></span></details></div>';
     }
@@ -443,15 +452,14 @@
   }
 
   // ---------- Excel の本（作る・見る・保存する） ----------
-  // バイヤーの進捗リストの形（日付が縦）で作る商品群は engine/form_shan.js の一覧（PLAN_IDS・1か所）で決める。ひな形は書式だけ（engine/shan_tpl.js・どの商品群も同じ）
+  // 店舗向け＝engine/form_sample.js（ひな形はエリアごと・管理で入れる）・本部向け＝engine/form_shan.js（ひな形は書式だけ engine/shan_tpl.js・どの商品群も同じ）
   var shanTpl = null;
-  var NO_FS = '縦の形の部品を読めませんでした。画面を開き直してください（Ctrl＋F5）。';
-  function isTate(p) { if (!FS || !FS.uses) throw new Error(NO_FS); return FS.uses(p); }
-  /** その商品群の形の、作り手とひな形 */
-  function formOf(p) { return isTate(p) ? FS : F; }
-  function tplFor(p, area) {
-    var tate; try { tate = isTate(p); } catch (e) { return Promise.reject(e); } // 部品が無いときも「作れませんでした」の知らせへ
-    if (!tate) return templateOf(area);
+  var NO_FS = '本部向けの形の部品を読めませんでした。画面を開き直してください（Ctrl＋F5）。';
+  /** 形の作り手（本部向けの部品が無いときは「作れませんでした」の知らせへ） */
+  function formOf(form) { if (form !== 'hq') return F; if (!FS || !FS.build) throw new Error(NO_FS); return FS; }
+  function tplFor(form, area) {
+    if (form !== 'hq') return templateOf(area);
+    if (!FS || !FS.loadTemplate) return Promise.reject(new Error(NO_FS));
     if (!shanTpl) {
       shanTpl = Promise.resolve().then(function () {
         if (typeof window.SHOKA_SHAN_TPL !== 'string') throw new Error(NO_FS);
@@ -470,8 +478,9 @@
     }
     return tplCache[area];
   }
-  var books = new Map(); // 鍵（実績の版・商品群・エリア・日の列の始まり）→ 本
-  function bookKey(p, area) { return st.ver + '|' + p.id + '|' + area + '|' + (st.start || ''); }
+  var books = new Map(); // 鍵（実績の版・表の形・商品群・エリア・日の列の始まり）→ 本
+  function keyOf(form, p, area, start) { return st.ver + '|' + form + '|' + p.id + '|' + area + '|' + (start || ''); }
+  function bookKey(p, area) { return keyOf(st.form, p, area, st.start); }
   function viewsOf(wb) {
     return {
       styles: wb.book.styles, sst: wb.book.sst, files: wb.book.files,
@@ -486,12 +495,12 @@
   function getBook(p, area) {
     var key = bookKey(p, area); var b = books.get(key);
     if (b) return b;
-    b = { key: key, state: 'busy', models: {} };
+    b = { key: key, form: st.form, state: 'busy', models: {} };
     books.set(key, b);
     if (books.size > 12) books.delete(books.keys().next().value);
-    var start = st.start || undefined; var t0 = performance.now();
-    b.promise = tplFor(p, area)
-      .then(function (tpl) { return new Promise(function (res) { setTimeout(res, 0); }).then(function () { return formOf(p).build(st.book, p, st.ledger, { area: area, start: start, tpl: tpl }); }); })
+    var start = st.start || undefined, form = st.form; var t0 = performance.now();
+    b.promise = tplFor(form, area)
+      .then(function (tpl) { return new Promise(function (res) { setTimeout(res, 0); }).then(function () { return formOf(form).build(st.book, p, st.ledger, { area: area, start: start, tpl: tpl }); }); })
       .then(function (r) { b.res = r; b.buildMs = Math.round(performance.now() - t0); return BK.openWorkbook(r.bytes); })
       .then(function (wb) { b.views = viewsOf(wb); b.state = 'ok'; b.ms = Math.round(performance.now() - t0); },
         function (e) { b.state = 'ng'; b.err = e.message || String(e); });
@@ -520,7 +529,7 @@
     var i = Math.max(0, Math.min(st.sheet, views.sheets.length - 1));
     $('sheetTabs').innerHTML = views.sheets.map(function (s, j) { return '<button type="button" class="tb" data-sheet="' + j + '" aria-pressed="' + (j === i) + '">' + esc(s.name) + '</button>'; }).join('');
     $('xlBar').hidden = false;
-    $('xlCap').innerHTML = '<span class="hlm">この表で確認</span>シート「' + esc(views.sheets[i].name) + '」・保存する本と同じ中身';
+    $('xlCap').innerHTML = '<span class="hlm">この表で確認</span>' + esc(formName(b.form)) + '・シート「' + esc(views.sheets[i].name) + '」・保存する本と同じ中身';
     $('xlCap').hidden = false;
     var left = wrap.scrollLeft, top = wrap.scrollTop, same = dom.key === b.key;
     if (!same) { dom = { key: b.key, panes: {}, css: {} }; wrap.innerHTML = ''; }
@@ -652,22 +661,22 @@
     $('outPicked').disabled = exporting || !pickedList().length;
   }
   /** 本の Excel（見ている本は作ってある物を使う・ほかは Excel だけ作る＝画面に描く分は作らない）。日の列の始まりは、見ている商品群だけ選んだ日・ほかは標準 */
-  function bookRes(p, area) {
+  function bookRes(p, area, form) {
     var start = p.id === st.planId ? st.start : '';
-    var b = books.get(st.ver + '|' + p.id + '|' + area + '|' + start);
+    var b = books.get(keyOf(form, p, area, start));
     if (b && b.state === 'ok') return Promise.resolve(b.res);
     if (b && b.state === 'busy') return b.promise.then(function () { if (b.state !== 'ok') throw new Error(b.err); return b.res; });
-    return tplFor(p, area).then(function (tpl) { return formOf(p).build(st.book, p, st.ledger, { area: area, start: start || undefined, tpl: tpl }); });
+    return tplFor(form, area).then(function (tpl) { return formOf(form).build(st.book, p, st.ledger, { area: area, start: start || undefined, tpl: tpl }); });
   }
   async function exportBooks(list, zipBase) {
     if (exporting || !list.length) return;
     exporting = true; setOut(); $('outMsg').textContent = '';
-    var t0 = performance.now(), got = [], ng = [];
+    var t0 = performance.now(), got = [], ng = [], form = st.form; // 出力は選んでいる形（押した時の形のまま・途中で切り替えても混ざらない）
     try {
       for (var i = 0; i < list.length; i++) {
         busy(true, '本を作っています ' + (i + 1) + ' / ' + list.length + '（' + list[i].area + list[i].p.name + '）');
         await new Promise(function (r) { setTimeout(r, 0); }); // 数を出してから作る（止まって見せない）
-        try { got.push(await bookRes(list[i].p, list[i].area)); } catch (e) { ng.push(list[i].area + list[i].p.name + '：' + (e.message || e)); }
+        try { got.push(await bookRes(list[i].p, list[i].area, form)); } catch (e) { ng.push(list[i].area + list[i].p.name + '：' + (e.message || e)); }
       }
       var ngText = ng.length ? '・作れなかった本 ' + ng.length + '冊（' + ng.join('／') + '）' : '';
       if (!got.length) { $('outMsg').textContent = '作れませんでした' + ngText; return; }
@@ -676,7 +685,7 @@
       else {
         busy(true, 'ZIP にまとめています…');
         var last = got.reduce(function (m, r) { return r.asOf && r.asOf > m ? r.asOf : m; }, '');
-        name = '消化率表 ' + zipBase + (last ? ' ' + Number(last.slice(5, 7)) + '月' + Number(last.slice(8, 10)) + '日まで' : '') + '.zip';
+        name = '消化率表 ' + zipBase + (form === 'hq' ? '（本部向け）' : '') + (last ? ' ' + Number(last.slice(5, 7)) + '月' + Number(last.slice(8, 10)) + '日まで' : '') + '.zip';
         var zip = await window.YakuinZip.writeZip(got.map(function (r) { return { name: r.fileName, bytes: r.bytes }; }), { compress: false }); // xlsx は中が縮めてある＝縮め直さない
         download(zip, name, 'application/zip');
       }
@@ -744,6 +753,7 @@
     $('deptTabs').onclick = function (e) { var b = e.target.closest('[data-dept]'); if (!b) return; var d = b.getAttribute('data-dept'); var p = st.book.plans.find(function (x) { return x.dept === d; }); if (p) selectPlan(p.id); };
     $('planTabs').onclick = function (e) { var b = e.target.closest('[data-plan]'); if (b) selectPlan(b.getAttribute('data-plan')); };
     $('areaTabs').onclick = function (e) { var b = e.target.closest('[data-area]'); if (b) change(function () { st.area = b.getAttribute('data-area'); st.sheet = 0; }); };
+    $('formTabs').onclick = function (e) { var b = e.target.closest('[data-form]'); if (!b) return; var v = b.getAttribute('data-form') === 'hq' ? 'hq' : 'store'; if (v === st.form) return; change(function () { st.form = v; saveForm(v); st.sheet = 0; }); };
     $('start').onchange = function () { var v = $('start').value; change(function () { st.start = v; }); };
     $('sheetTabs').addEventListener('click', function (e) {
       var b = e.target.closest('[data-sheet]'); if (!b) return;

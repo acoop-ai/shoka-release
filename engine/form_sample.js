@@ -2,7 +2,7 @@
 //   書式（字・罫線・塗り・行の高さ・列の幅・結合・印刷・固定）は、見本から作ったひな形（template/おせち形_ひな形.xlsx）の行を写す。
 //   計算で出せる所は式（合計・消化率・残数・小計・エリア計＝店のシートの足し上げ）。式の答えも入れる（開いた直後から数が見える）。
 //   店のシートに入れる値: 計画（納品数の合計）・日ごとの売れた数と金額（店に初めて納める日から・入っていない日は空）。
-//   見本の欄外（印刷の範囲の外）にあったカテゴリ別の合計の別表は作らない（PO 2026-12-14「不要なので削除してよい」）。代わりに一覧の終わりに部門の合計の行。
+//   一覧の終わりに部門の全計の行。カテゴリ計と全計のすぐ下に「前年」の行＝日の列ごとの前年の同じ月日の売れた数（見本の欄外の前年の進み方を、計に並べる。PO 2026-12-21）。
 //   前年（前年の計画がある商品群だけ）: 残数の右に 前年同日の消化率・差（pt）と、その元の 前年の計画・前年同日までの売れた数（PO 2026-12-15）。
 //   前年の計画が無い商品群: 残数の右に 前年同日までの売れた数・前年比（合計 ÷ 前年同日・100% 以上は青・未満は赤）の2列（PO 2026-12-17）。
 //   名前・規格・メーカーが列に入らないときは、少しなら縮小・長ければ改行して行を高くする（PO 2026-12-15「見切れを無くす」）。
@@ -186,6 +186,11 @@
       }
       return any ? [q, a] : null;
     }
+    function lyCol(jan, code, ds) {
+      var q = 0, any = false;
+      for (var i = 0; i < ds.length; i++) { var got = ledger.get(S.lastYear(ds[i]), jan, code, opts.area); if (got) { any = true; q += got[0]; } }
+      return any ? q : null;
+    }
     var stores = codes.map(function (code) {
       var s = storeBy.get(code);
       var cells = new Map(); // jan → { blank, plan, q: [], a: [] }
@@ -205,6 +210,10 @@
         }
         // 前年の計画が無い商品群: 前年同日までの売れた数（計画か今年の売れた数がある所だけ・前年に行の無い所は空＝画面の buildView と同じ。PO 12/17）
         if (!hasLy && !blank && ((cell.plan || 0) > 0 || cell.q.some(function (x) { return !!x; }))) cell.lyS = S.lySame(ledger, it.jan, code, opts.area, flatDays, asOf);
+        // 前年の日ごとの数（計の下の「前年」の行・PO 12/21）: 前年同日と同じ店×商品だけ（前年の計画がある商品群＝前年の計画と前年の数がある所・ほか＝計画か今年の売れた数がある所）。
+        //   列ごとに前年の同じ月日の和（今年の実績の最後の日より後も＝前年の進み方を先まで見せる）・前年の行が1日も無い列は空
+        cell.lyDay = null;
+        if (hasLy ? cell.lyPlan !== null : (!blank && ((cell.plan || 0) > 0 || cell.q.some(function (x) { return !!x; })))) cell.lyDay = colsDays.map(function (ds) { return lyCol(it.jan, code, ds); });
         cells.set(it.jan, cell);
       });
       return { code: code, name: s.short, cells: cells };
@@ -289,6 +298,24 @@
     var cnt0 = function (rng, f) { return 'IF(COUNT(' + rng + ')=0,"",' + f + ')'; };
     var st = kind === 'store' ? ctx.store : null;
     var mLabel = rangeLabel(g.mDays, g.days[0]);
+    /** 計のすぐ下の「前年」の行（PO 12/21「カテゴリごと合計・商品群ごと合計に前年の実績を併記」）: 日の列ごとの前年の同じ月日の売れた数。
+     *  店のシート＝その店のカテゴリの商品の和（値）・エリア計＝店の足し上げ・全計の前年（cat なし）＝カテゴリの前年の行の足し上げ。前年の行が無い列は空。書式は計の金額の行を写す */
+    var lyDayRows = [];
+    function lyDayRow(q, cat) {
+      rowAt(q, T.subA); put(q, 11, '前年');
+      for (var c = COL.M; c <= lastDay; c++) {
+        if (!cat) { var ref = lyDayRows.map(function (x) { return A(c, x); }).join(','); fx(q, c, 'IF(COUNT(' + ref + ')=0,"",SUM(' + ref + '))'); }
+        else if (st) put(q, c, lyOfCat(cat, c - COL.M));
+        else fx(q, c, sum3b(c, q));
+      }
+      var rg = A(COL.M, q) + ':' + A(lastDay, q);
+      fx(q, COL.V, cnt0(rg, 'SUM(' + rg + ')'));
+    }
+    function lyOfCat(cat, i) {
+      var s = 0, any = false;
+      cat.items.forEach(function (it) { var cell = st.cells.get(it.jan); var x = cell && cell.lyDay ? cell.lyDay[i] : null; if (x !== null && x !== undefined) { any = true; s += x; } });
+      return any ? s : null;
+    }
 
     // 頭（1〜6行）
     rowAt(1, T.title1); put(1, 2, ctx.title + (kind === 'area' ? '出荷計' : '出荷計画書')); merges.push('B1:I2');
@@ -375,6 +402,7 @@
         ratioF(r);
       }
       subRows.push(r); r += 2;
+      lyDayRow(r, cat); lyDayRows.push(r); r++;
       rowAt(r, T.catGap); r++;
       if (ci > 0 && htSum(pageStart, r - 1) > PAGE_PT) { breaks.push(top - 1); pageStart = top; }
     });
@@ -397,9 +425,10 @@
     if (lyOn) lyF(r);
     if (lySOn) ratioF(r);
     r += 2;
+    lyDayRow(r, null); r++;
     rowAt(r, T.lastGap);
     if (htSum(pageStart, r) > PAGE_PT && g.cats.length > 1) breaks.push(totR - 1);
-    var listEnd = totR + 1;
+    var listEnd = totR + 2; // 全計の前年の行まで
     function htSum(a, b) { var t2 = 0; for (var i = a; i <= b; i++) t2 += htOf(i); return t2; }
     // 消化率・残数（と前年の消化率・差）の列は、どのシートも4行目から下を塗る（エリア計の見本と同じ見え方・見本に塗りが無いエリアも同じ色で）
     var hlCols = [COL.W, COL.X].concat(lyOn || lySOn ? [COL.Y, COL.Z] : []); // 前年の計画が無い商品群の 前年同日・前年比 も同じ塗り

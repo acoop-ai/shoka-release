@@ -7,6 +7,7 @@
 //   売れた数の数え方は おせちの形と同じ（form_sample.gather: 店に初めて納める日から・来ていない日は空）。一覧の終わりに全計の塊。
 //   区分（計画の本の categories）が2つ以上ある本は、区分の終わりごとに「〇〇計」の塊（バイヤーの年末商材進捗リストの「鏡餅計」「切餅計」と同じ）。区分が1つの本は全計だけ。
 //   前年の計画が無い商品群: 消化率の下に「前年同日」（前年の同じ月日までの売れた数・前年に行の無い店は空）と「前年比」（合計 ÷ 前年同日）の2行（PO 2026-12-17）。
+//   区分の計と全計の塊は、合計のすぐ右（商品の塊ではＣＳ の列）に「前年」＝日ごとの前年の同じ月日の売れた数（店の和・店舗向けの計の下の前年の行と同じ数。PO 2026-12-21）。
 //   日付は「12月21日」の字で書く（見本の表示と同じ字・画面の Excel の表示でもそのまま見える）。
 //   シートに書く字（商品名・店名など）は値（共有の文字）として書く。式はこの部品が組んだ物だけ（データを式に混ぜない）。
 (function (root) {
@@ -16,11 +17,6 @@
   var P = isNode ? require('./xl_pack.js') : root.ShokaPack;
   var C = isNode ? require('./xl_calc.js') : root.ShokaCalc;
   var F = isNode ? require('./form_sample.js') : root.ShokaFormSample;
-
-  // 縦の形で作る商品群（計画の本の商品群の id＝計画表の部門|商品群）。ほかもこの形にするときは、ここに足すだけ。
-  //   シャンメリー（PO 2026-12-15）・年末商材と鏡餅・切餅（PO 2026-12-21・どれもグロのバイヤーの進捗リストが元＝同じ縦の形）
-  var PLAN_IDS = ['グロ|シャンメリー', 'グロ|年末商材', 'グロ|鏡餅・切餅'];
-  function uses(plan) { return !!plan && PLAN_IDS.indexOf(plan.id) >= 0; }
 
   // ひな形（進捗リストの1つめの塊）の行番号
   var T = { code1: 1, codeN: 19, head: 2, deliv: 3, buy: 4, plan: 5, act0: 6, actMid: 7, actLast: 11, total: 12, rest: 13, rate: 14, sales: 15, avg: 16, profit: 17, gap: 18 };
@@ -137,6 +133,7 @@
     var tpl = opts.tpl || await loadTemplate(opts.template);
     var g = F.gather(planBook, plan, ledger, opts);
     var lyRows = g.lyMode === 'same'; // 前年同日・前年比の2行
+    var allStores = g.stores.slice(); // 計の塊の前年の列は、出さない店・商品も数える（店舗向けの計の下の前年の行と同じ数）
     var items = []; g.cats.forEach(function (c) { c.items.forEach(function (it) { items.push(it); }); });
     // 計画も売れた数も無い店・商品は出さない（バイヤーの進捗リストと同じ・計画の無い店や計画 0 の商品で列と塊を空けない。PO 12/15）
     var live = function (cell) { return !!cell && !cell.blank && ((cell.plan || 0) > 0 || cell.q.some(function (x) { return !!x; })); };
@@ -240,7 +237,16 @@
     var blocks = [], order = [], catBlocks = []; var top = 1; // blocks＝商品の塊・order＝並びの順の全部の塊（改ページ用）
     var multi = new Set(items.map(function (it) { return it.category; })).size > 1; // 区分が2つ以上＝区分ごとの計の塊も
     /** 足し上げの塊（区分の計・全計）: parts（商品の塊）を店ごとに足す。おせちの形の「一番下は全計」と同じ */
-    function sumBlock(label, parts) {
+    /** 区分（cat＝区分の名前・null＝全部）の、gather の列 i の前年の売れた数（店×商品の和・前年の行が無ければ null） */
+    function lyOf(cat, i) {
+      var s = 0, any = false;
+      g.cats.forEach(function (c) {
+        if (cat !== null && c.name !== cat) return;
+        c.items.forEach(function (it) { allStores.forEach(function (st) { var cell = st.cells.get(it.jan); var x = cell && cell.lyDay ? cell.lyDay[i] : null; if (x !== null && x !== undefined) { any = true; s += x; } }); });
+      });
+      return any ? s : null;
+    }
+    function sumBlock(label, parts, cat) {
       var tb = layout(top, 1);
       codeRow(tb.code, false); headRow(tb.head);
       rowAt(tb.d0, T.deliv); put(tb.d0, 2, label);
@@ -252,6 +258,12 @@
       fx(tb.d0, COL.tot, rowSum(tb.d0));
       lowerRows(tb, true, sumOf);
       eachStore(function (c) { tb.acts.forEach(function (ar, k) { var x = parts.map(function (b) { return A(c, b.acts[k]); }).join(','); fx(ar, c, 'IF(COUNT(' + x + ')=0,"",SUM(' + x + '))'); }); });
+      // 前年（PO 12/21「カテゴリごと合計・商品群ごと合計に前年の実績を併記」）: 合計のすぐ右に、日ごとの前年の同じ月日の売れた数。書式は合計の列を写す
+      var like = function (r) { cellOf(r, COL.cs).s = cellOf(r, COL.tot).s; };
+      put(tb.head, COL.cs, '前年'); like(tb.head);
+      tb.acts.forEach(function (ar, k) { put(ar, COL.cs, lyOf(cat, actCols[k])); like(ar); });
+      var lr = A(COL.cs, tb.acts[0]) + ':' + A(COL.cs, tb.acts[tb.acts.length - 1]);
+      fx(tb.total, COL.cs, 'IF(COUNT(' + lr + ')=0,"",SUM(' + lr + '))'); like(tb.total);
       order.push(tb); top = tb.gap + 1;
       return tb;
     }
@@ -288,10 +300,10 @@
       blocks.push(b); order.push(b); catBlocks.push(b); top = b.gap + 1;
       // 区分の終わり（商品は区分の順に並ぶ＝gather の cats の順）に「〇〇計」（区分が2つ以上の本だけ）
       var next = items[bi + 1];
-      if (multi && (!next || next.category !== it.category)) { sumBlock(String(it.category || '') + '計', catBlocks); catBlocks = []; }
+      if (multi && (!next || next.category !== it.category)) { sumBlock(String(it.category || '') + '計', catBlocks, it.category); catBlocks = []; }
     });
     // 全計（一覧の終わり・商品の塊の足し上げ）
-    var tb = sumBlock('全計', blocks);
+    var tb = sumBlock('全計', blocks, null);
     var last = tb.gap;
 
     // 改ページ: 塊を2枚に分けない（1枚に入る高さは、ひな形の用紙・余白・倍率から）
@@ -307,7 +319,7 @@
     // 列の幅（ひな形の列を写す）
     var colDef = function (tc) { return tpl.cols.find(function (x) { return x.min <= tc && tc <= x.max; }); };
     var colXml = '<cols>';
-    for (var c = 1; c <= COL.cs; c++) { var def = colDef(srcCol(c)); if (def) colXml += '<col min="' + c + '" max="' + c + '" ' + def.attrs + '/>'; }
+    for (var c = 1; c <= COL.cs; c++) { var def = colDef(c === COL.cs ? tpl.totalCol : srcCol(c)); if (def) colXml += '<col min="' + c + '" max="' + c + '" ' + def.attrs + '/>'; } // ＣＳ の列は計の塊の前年も入る＝合計の列と同じ幅
     var tailDef = colDef(tpl.csCol + 1);
     if (tailDef) colXml += '<col min="' + (COL.cs + 1) + '" max="256" ' + tailDef.attrs + '/>';
     colXml += '</cols>';
@@ -333,9 +345,9 @@
       names: [{ name: '_xlnm.Print_Area', sheet: 0, ref: P.qname(name) + '!$A$1:$' + cn(COL.cs) + '$' + last }], active: 0
     }, { when: opts.when });
     var upto = g.asOf ? ' ' + Number(g.asOf.slice(5, 7)) + '月' + Number(g.asOf.slice(8, 10)) + '日まで' : '';
-    return { bytes: bytes, fileName: '消化率表 ' + opts.area + plan.name + upto + '.xlsx', sheets: [name], formulas: nf, asOf: g.asOf, days: g.days, spans: g.spans, mDays: g.mDays };
+    return { bytes: bytes, fileName: '消化率表 ' + opts.area + plan.name + '（本部向け）' + upto + '.xlsx', sheets: [name], formulas: nf, asOf: g.asOf, days: g.days, spans: g.spans, mDays: g.mDays };
   }
 
-  var api = { build: build, loadTemplate: loadTemplate, uses: uses, PLAN_IDS: PLAN_IDS.slice() };
+  var api = { build: build, loadTemplate: loadTemplate };
   if (isNode) module.exports = api; else root.ShokaFormShan = api;
 })(typeof window !== 'undefined' ? window : globalThis);
