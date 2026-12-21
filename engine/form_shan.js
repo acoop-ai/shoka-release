@@ -7,7 +7,7 @@
 //   売れた数の数え方は おせちの形と同じ（form_sample.gather: 店に初めて納める日から・来ていない日は空）。一覧の終わりに全計の塊。
 //   区分（計画の本の categories）が2つ以上ある本は、区分の終わりごとに「〇〇計」の塊（バイヤーの年末商材進捗リストの「鏡餅計」「切餅計」と同じ）。区分が1つの本は全計だけ。
 //   前年の計画が無い商品群: 消化率の下に「前年同日」（前年の同じ月日までの売れた数・前年に行の無い店は空）と「前年比」（合計 ÷ 前年同日）の2行（PO 2026-12-17）。
-//   区分の計と全計の塊は、合計のすぐ右（商品の塊ではＣＳ の列）に「前年」＝日ごとの前年の同じ月日の売れた数（店の和・店舗向けの計の下の前年の行と同じ数。PO 2026-12-21）。
+//   区分の計と全計の塊は、合計のすぐ右（商品の塊ではＣＳ の列）に「前年」＝日ごとの前年の同じ月日の売れた数（店の和・店舗向けの計の下の前年の行と同じ数。PO 2026-12-21）。その列の 合計の行＝前年同日・消化率の行＝前年同日比。旧JAN のある商品は JAN の下に「旧 …」。
 //   日付は「12月21日」の字で書く（見本の表示と同じ字・画面の Excel の表示でもそのまま見える）。
 //   シートに書く字（商品名・店名など）は値（共有の文字）として書く。式はこの部品が組んだ物だけ（データを式に混ぜない）。
 (function (root) {
@@ -246,6 +246,15 @@
       });
       return any ? s : null;
     }
+    /** 区分（cat＝区分の名前・null＝全部）の前年同日（前年の日ごとの数と同じ店×商品の、今年の実績の最後の日までの前年の和・無ければ null） */
+    function lySameOf(cat) {
+      var s = 0, any = false;
+      g.cats.forEach(function (c) {
+        if (cat !== null && c.name !== cat) return;
+        c.items.forEach(function (it) { allStores.forEach(function (st) { var cell = st.cells.get(it.jan); if (!cell || !cell.lyDay) return; var x = g.hasLy ? cell.lySame : cell.lyS; if (x !== null && x !== undefined) { any = true; s += x; } }); });
+      });
+      return any ? s : null;
+    }
     function sumBlock(label, parts, cat) {
       var tb = layout(top, 1);
       codeRow(tb.code, false); headRow(tb.head);
@@ -262,8 +271,10 @@
       var like = function (r) { cellOf(r, COL.cs).s = cellOf(r, COL.tot).s; };
       put(tb.head, COL.cs, '前年'); like(tb.head);
       tb.acts.forEach(function (ar, k) { put(ar, COL.cs, lyOf(cat, actCols[k])); like(ar); });
-      var lr = A(COL.cs, tb.acts[0]) + ':' + A(COL.cs, tb.acts[tb.acts.length - 1]);
-      fx(tb.total, COL.cs, 'IF(COUNT(' + lr + ')=0,"",SUM(' + lr + '))'); like(tb.total);
+      // 合計の右＝前年同日（今年の実績の最後の日までの前年の同じ月日の和）・消化率の右＝前年同日比（合計 ÷ 前年同日）。店舗向けの計の下の前年の行と同じ数（PO 12/21「カテゴリごとに前年同日比＝進捗率」）
+      put(tb.total, COL.cs, lySameOf(cat)); like(tb.total);
+      fx(tb.rate, COL.cs, 'IF(N(' + A(COL.cs, tb.total) + ')=0,"",' + A(COL.tot, tb.total) + '/' + A(COL.cs, tb.total) + ')'); like(tb.rate);
+      cellOf(tb.rate, COL.cs).s = sty.withFmt(cellOf(tb.rate, COL.cs).s, LYR_FMT);
       order.push(tb); top = tb.gap + 1;
       return tb;
     }
@@ -290,6 +301,7 @@
         fx(r, COL.tot, rowSum(r));
       });
       lowerRows(b, false);
+      if (it.olds && it.olds.length) put(b.d0 + 1, 1, '旧 ' + it.olds.join('・')); // 同じ商品の旧JAN（数に合算）を JAN の下に（PO 12/21）
       eachStore(function (c, s) {
         var cell = s.cells.get(it.jan);
         b.acts.forEach(function (ar, k) { put(ar, c, cell ? cell.q[actCols[k]] : null); });
