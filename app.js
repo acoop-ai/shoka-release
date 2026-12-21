@@ -7,7 +7,7 @@
   'use strict';
   var C = window.APP_CONFIG || {};
   var S = window.Shoka, F = window.ShokaFormSample, FS = window.ShokaFormShan, BK = window.BumonBook, V = window.BumonView, X = window.YakuinXlsx;
-  var APP_BUILD = 'shoka-web-0.4.7'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
+  var APP_BUILD = 'shoka-web-0.4.8'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
   var SESSION_KEY = 'shoka-session-v1';
   var PUT_MAX = 40, PUT_MAX_CHARS = 3000000; // 1回で窓口に送る本数・字数（窓口の REC_MAX_PUT・REQUEST_MAX_CHARS の内側）
   var AREAS = ['首都圏', '北関東'];
@@ -443,15 +443,18 @@
   }
 
   // ---------- Excel の本（作る・見る・保存する） ----------
-  var SHAN = 'グロ|シャンメリー'; // バイヤーの進捗リストの形（日付が縦）で作る商品群＝engine/form_shan.js・ひな形は書式だけ（engine/shan_tpl.js）
+  // バイヤーの進捗リストの形（日付が縦）で作る商品群は engine/form_shan.js の一覧（PLAN_IDS・1か所）で決める。ひな形は書式だけ（engine/shan_tpl.js・どの商品群も同じ）
   var shanTpl = null;
+  var NO_FS = '縦の形の部品を読めませんでした。画面を開き直してください（Ctrl＋F5）。';
+  function isTate(p) { if (!FS || !FS.uses) throw new Error(NO_FS); return FS.uses(p); }
   /** その商品群の形の、作り手とひな形 */
-  function formOf(p) { return p.id === SHAN ? FS : F; }
+  function formOf(p) { return isTate(p) ? FS : F; }
   function tplFor(p, area) {
-    if (p.id !== SHAN) return templateOf(area);
+    var tate; try { tate = isTate(p); } catch (e) { return Promise.reject(e); } // 部品が無いときも「作れませんでした」の知らせへ
+    if (!tate) return templateOf(area);
     if (!shanTpl) {
       shanTpl = Promise.resolve().then(function () {
-        if (!FS || typeof window.SHOKA_SHAN_TPL !== 'string') throw new Error('シャンメリーの形を読めませんでした。画面を開き直してください（Ctrl＋F5）。');
+        if (typeof window.SHOKA_SHAN_TPL !== 'string') throw new Error(NO_FS);
         return FS.loadTemplate(b64ToBytes(window.SHOKA_SHAN_TPL));
       });
       shanTpl.catch(function () { shanTpl = null; });
@@ -525,15 +528,17 @@
     if (!pane) {
       var t0 = performance.now();
       if (!b.models[i]) b.models[i] = V.sheetModel(views, i);
-      var table = V.toDom(b.models[i], 'xv' + i); // 書式の名前はシートごとに別
-      pane = document.createElement('div'); pane.className = 'xlpane'; pane.appendChild(table); dom.panes[i] = pane;
+      var model = b.models[i], prefix = 'xv' + i; // 書式の名前はシートごとに別
+      var parts = partsOf(model, prefix);
+      pane = document.createElement('div'); pane.className = 'xlpane'; dom.panes[i] = pane;
+      if (parts) parts.forEach(function (p) { pane.appendChild(p); }); else pane.appendChild(V.toDom(model, prefix));
       var zm = /<sheetView\b[^>]*\bzoomScale="(\d+)"/.exec(views.sheets[i].sheet.head || ''); // Excel で開いたときと同じ倍率（見本は 70%）
-      if (zm) pane.style.zoom = Number(zm[1]) / 100;
-      dom.css[i] = V.cssOf(b.models[i], 'xv' + i);
+      var zoom = zm ? Number(zm[1]) / 100 : 1; if (zm) pane.style.zoom = zoom;
+      dom.css[i] = V.cssOf(model, prefix);
       if (!xlStyle) { xlStyle = document.createElement('style'); document.head.appendChild(xlStyle); }
       xlStyle.textContent = Object.keys(dom.css).map(function (k) { return dom.css[k]; }).join('\n');
       wrap.appendChild(pane); wrap.hidden = false;
-      fitNums(table);
+      if (parts) firstParts(parts, pane, wrap, zoom, same ? top : 0, b.key + '#' + i); else fitNums(pane.firstChild);
       b.draw = Math.round(performance.now() - t0);
     }
     Object.keys(dom.panes).forEach(function (k) { dom.panes[k].classList.toggle('off', Number(k) !== i); });
@@ -541,6 +546,53 @@
     fitFrozen(pane, wrap);
     if (same) { wrap.scrollLeft = left; wrap.scrollTop = top; } // シートを替えても同じ所を見比べる
     window.__shokaShown = { key: b.key, sheet: i, build: b.buildMs, total: b.ms, draw: b.draw, at: performance.now() }; // 速さを測る道具が読む
+  }
+  // 大きい表（縦の形の年末商材は約 1,200 行）は、結んだ升を切らない所で約 60 行ずつの塊（別々の表・同じ列の幅）に分ける。
+  //   見えている塊だけをすぐ作って ### を確かめ、残りは手が空いたときに1塊ずつ作る（送って近づいたら、その場で作る）。
+  //   画面から遠い塊は配置の計算を省く（content-visibility）・### の確かめは近づいたときに1回だけ。
+  //   行を足すたびに表全体を測り直す形は、CPU を4倍遅くして終わりの行まで 8 秒かかった（0.4.8 の試し）。
+  //   上に止める見出しの行がある表（おせちの形）は分けない（見出しは表の中でしか止まらない）
+  var SPLIT_MIN = 200, PART_ROWS = 60;
+  function partsOf(model, prefix) {
+    var rows = model.rows; if (rows.length < SPLIT_MIN) return null;
+    if (rows.some(function (row) { return row.cells.some(function (c) { return c.st; }); })) return null;
+    var cuts = [0], reach = 0, from = 0;
+    for (var r = 0; r < rows.length; r++) {
+      if (r - from >= PART_ROWS && reach <= r) { cuts.push(r); from = r; } // 上の行の結んだ升が r より下へ続いていない所だけで切る
+      rows[r].cells.forEach(function (c) { if (c.rs > 1) reach = Math.max(reach, r + c.rs); });
+    }
+    if (cuts.length < 2) return null;
+    var W = model.width + 'px', top = 0;
+    return cuts.map(function (a, k) {
+      var z = k + 1 < cuts.length ? cuts[k + 1] : rows.length, h = 0;
+      for (var r2 = a; r2 < z; r2++) h += rows[r2].px;
+      var p = document.createElement('div'); p.className = 'xlpart'; p.style.width = W; p.style.height = h + 'px'; // 作るまでは同じ高さの空き（送る長さが変わらない）
+      p.__top = top; p.__h = h; top += h;
+      p.__make = function () {
+        p.__make = null; p.style.height = '';
+        p.appendChild(V.toDom({ cols: model.cols, rows: rows.slice(a, z), width: model.width }, prefix));
+        p.style.contentVisibility = 'auto'; p.style.containIntrinsicSize = 'auto ' + W + ' auto ' + h + 'px';
+      };
+      return p;
+    });
+  }
+  /** 見えている塊をすぐ作って確かめ、残りは後で（作った物は __shokaFull＝速さを測る道具が読む） */
+  function firstParts(parts, pane, wrap, zoom, top, key) {
+    var from = top / zoom, to = from + wrap.clientHeight / zoom;
+    var now = parts.filter(function (p) { return p.__top < to && p.__top + p.__h > from; });
+    now.forEach(function (p) { p.__make(); });
+    now.forEach(function (p) { p.__fit = true; fitNums(p); }); // 作ってからまとめて測る（測るたびに配置をやり直さない）
+    var io = new IntersectionObserver(function (es) {
+      es.forEach(function (e) { var p = e.target; if (!e.isIntersecting || p.__fit) return; if (p.__make) p.__make(); p.__fit = true; io.unobserve(p); fitNums(p); });
+    }, { root: wrap, rootMargin: '600px 0px' });
+    parts.forEach(function (p) { if (!p.__fit) io.observe(p); });
+    var k = 0;
+    setTimeout(function idle() {
+      if (!pane.isConnected) { io.disconnect(); return; } // 別の本に替わった
+      while (k < parts.length && !parts[k].__make) k++;
+      if (k >= parts.length) { window.__shokaFull = { key: key, at: performance.now() }; return; }
+      parts[k].__make(); setTimeout(idle, 0);
+    }, 0);
   }
   /** 止める列（見本は A〜K）が表の窓の 6 割より広いとき（狭い画面）は止めない＝右の数が見えなくならないように */
   function fitFrozen(pane, wrap) {
@@ -552,9 +604,10 @@
   }
   /** 列に入りきらない字を Excel と同じにする: 「縮小して全体を表示」のセルは字を小さく・ほかの数は ###（押さえると数が出る）。先に全部を測り、あとでまとめて直す */
   var CELL_PAD = 6;
-  function fitNums(root) {
-    var over = []; var tds = root.querySelectorAll('td.n, td.sh');
-    for (var k = 0; k < tds.length; k++) { var td = tds[k], sw = td.scrollWidth, cw = td.clientWidth; if (sw > cw + 1) over.push({ td: td, sw: sw, cw: cw }); }
+  function fitNums(roots) {
+    roots = Array.isArray(roots) ? roots : [roots]; // 表ごと、または足した行の並び
+    var over = [];
+    roots.forEach(function (root) { var tds = root.querySelectorAll('td.n, td.sh'); for (var k = 0; k < tds.length; k++) { var td = tds[k], sw = td.scrollWidth, cw = td.clientWidth; if (sw > cw + 1) over.push({ td: td, sw: sw, cw: cw }); } });
     if (!over.length) return;
     var size = {};
     over.forEach(function (o) {
