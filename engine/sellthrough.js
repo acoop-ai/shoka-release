@@ -16,6 +16,8 @@
   function addDays(isoDate, n) { var t = new Date(isoDate + 'T00:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); }
   function lastYear(isoDate) { return (Number(isoDate.slice(0, 4)) - 1) + isoDate.slice(4); }
   /** そのエリアの合計だけの計画の数（計画の本の area_plan＝店ごとの計画が無く、エリアの合計だけがある商品・東北の進捗表・PO 2026-12-21）。無ければ 0 */
+  /** 本の名前のエリア＋商品群（「北東北」＋「東北 ハム」は「北東北 ハム」・ほかは続けて書く） */
+  function bookLabel(area, plan) { return /^東北 /.test(plan.name) ? area + plan.name.slice(2) : area + plan.name; }
   function areaPlanOf(it, area) { var x = it && it.area_plan && area ? it.area_plan[area] : 0; return typeof x === 'number' && x > 0 ? x : 0; }
   /** そのエリアの原価・売価（計画の本の area_price＝エリアで値段が違う商品だけ・無いエリアは商品の値段・PO 2026-12-21） */
   function priceOf(it, area) {
@@ -353,7 +355,8 @@
               else { cell.q[i] += got[0]; cell.a[i] += got[1]; if (got[0]) sold = true; }
             }
             var lyGot = ledger.get(lastYear(d), it.jan, code, area);
-            if (lyGot) { lyq[i] += lyGot[0]; lyAny = true; if (asOf && d <= asOf) { ls += lyGot[0]; lsAny = true; } }
+            if (lyGot) { if (d <= asOf || !asOf || ds[0] > asOf) lyq[i] += lyGot[0]; lyAny = true; // まとめの列の途中までしか今年の実績が無いとき、前年もその日まで（Excel の前年の行と同じ・PO 12/22）
+              if (asOf && d <= asOf) { ls += lyGot[0]; lsAny = true; } }
           }
         }
         if (!planQ && !sold && !lyPlan && !ap) return; // 計画も売れた数も無い店は空ける（前年同日も数えない＝Excel・シャンメリーの形と同じ）
@@ -407,7 +410,7 @@
   /** 列 i までの累計 */
   function cum(arr, i) { var s = 0; for (var k = 0; k <= i; k++) s += arr[k]; return s; }
 
-  var api = { readActual: readActual, Ledger: Ledger, oldsOf: oldsOf, StoreIndex: StoreIndex, buildView: buildView, defaultStart: defaultStart, cum: cum, lySame: lySame, priceOf: priceOf, areaPlanOf: areaPlanOf,
+  var api = { readActual: readActual, Ledger: Ledger, oldsOf: oldsOf, bookLabel: bookLabel, StoreIndex: StoreIndex, buildView: buildView, defaultStart: defaultStart, cum: cum, lySame: lySame, priceOf: priceOf, areaPlanOf: areaPlanOf,
     normName: normName, addDays: addDays, lastYear: lastYear, daysBetween: daysBetween };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Shoka = api;
 })(typeof window !== 'undefined' ? window : globalThis);

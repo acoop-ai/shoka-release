@@ -7,7 +7,7 @@
 //   売れた数の数え方は おせちの形と同じ（form_sample.gather: 店に初めて納める日から・来ていない日は空）。一覧の終わりに全計の塊。
 //   区分（計画の本の categories）が2つ以上ある本は、区分の終わりごとに「〇〇計」の塊（バイヤーの年末商材進捗リストの「鏡餅計」「切餅計」と同じ）。区分が1つの本は全計だけ。
 //   前年の計画が無い商品群: 消化率の下に「前年同日」（前年の同じ月日までの売れた数・前年に行の無い店は空）と「前年比」（合計 ÷ 前年同日）の2行（PO 2026-12-17）。
-//   区分の計と全計の塊は、合計のすぐ右（商品の塊ではＣＳ の列）に「前年」＝日ごとの前年の同じ月日の売れた数（店の和・店舗向けの計の下の前年の行と同じ数。PO 2026-12-21）。その列の 合計の行＝前年同日・消化率の行＝前年同日比。旧JAN のある商品は JAN の下に「旧 …」。
+//   どの塊（商品・区分の計・全計）も、合計とＣＳ の右に「前年」「前年比」の2列＝日ごとの前年の同じ月日の売れた数（店の和）と、今年 ÷ 前年。合計の行＝前年同日と前年同日比（PO 2026-12-22「前年の数量及び進捗の両方」）。計の塊の数は店舗向けの計の下の前年の行と同じ。旧JAN のある商品は JAN の下に「旧 …」。
 //   日付は「12月21日」の字で書く（見本の表示と同じ字・画面の Excel の表示でもそのまま見える）。
 //   シートに書く字（商品名・店名など）は値（共有の文字）として書く。式はこの部品が組んだ物だけ（データを式に混ぜない）。
 (function (root) {
@@ -85,6 +85,7 @@
     var cx = /<cellXfs count="(\d+)">([\s\S]*?)<\/cellXfs>/.exec(xml);
     if (!cx) throw fail('ひな形の書式が読めません。');
     var xfs = cx[2].match(/<xf\b[^>]*\/>|<xf\b[^>]*>[\s\S]*?<\/xf>/g);
+    var xfOf = function (s) { return xfs[s] || added[s - xfs.length] || xfs[0]; }; // 足した書式も元にできる
     var next = 164; var idRe = /numFmtId="(\d+)"/g; var mi;
     var nfs = /<numFmts\b[^>]*>([\s\S]*?)<\/numFmts>/.exec(xml);
     while (nfs && (mi = idRe.exec(nfs[1]))) next = Math.max(next, Number(mi[1]) + 1);
@@ -93,8 +94,18 @@
       var key = s + '|' + code; if (cache.has(key)) return cache.get(key);
       var id = next++;
       fmts.push('<numFmt numFmtId="' + id + '" formatCode="' + escAttr(code) + '"/>');
-      var x = (xfs[s] || xfs[0]).replace(/\bnumFmtId="\d+"/, 'numFmtId="' + id + '"');
+      var x = xfOf(s).replace(/\bnumFmtId="\d+"/, 'numFmtId="' + id + '"');
       x = /\bapplyNumberFormat="/.test(x) ? x.replace(/\bapplyNumberFormat="\d"/, 'applyNumberFormat="1"') : x.replace(/^<xf\b/, '<xf applyNumberFormat="1"');
+      var n = xfs.length + added.length; added.push(x); cache.set(key, n); return n;
+    }
+    /** 元の書式に「縮小して全体を表示」を足した物 */
+    function withShrink(s) {
+      var key = s + '|縮小'; if (cache.has(key)) return cache.get(key);
+      var x = xfOf(s);
+      if (/<alignment /.test(x)) x = x.replace(/ ?(wrapText|shrinkToFit)="[^"]*"/g, '').replace(/<alignment/, '<alignment shrinkToFit="1"');
+      else if (/\/>$/.test(x)) x = x.replace(/\/>$/, '><alignment shrinkToFit="1"/></xf>');
+      else x = x.replace(/^(<xf[^>]*>)/, '$1<alignment shrinkToFit="1"/>');
+      x = /applyAlignment="/.test(x) ? x.replace(/applyAlignment="[^"]*"/, 'applyAlignment="1"') : x.replace(/^<xf/, '<xf applyAlignment="1"');
       var n = xfs.length + added.length; added.push(x); cache.set(key, n); return n;
     }
     function out() {
@@ -104,7 +115,7 @@
       return nf ? y.replace(nf[0], '<numFmts count="' + (Number(nf[1]) + fmts.length) + '">' + nf[2] + fmts.join('') + '</numFmts>')
         : y.replace(/(<styleSheet\b[^>]*>)/, '$1<numFmts count="' + fmts.length + '">' + fmts.join('') + '</numFmts>');
     }
-    return { withFmt: withFmt, xml: out };
+    return { withFmt: withFmt, withShrink: withShrink, isGeneral: function (s) { return /numFmtId="0"/.test(xfOf(s)); }, xml: out };
   }
 
   function dayLabel(iso) { return Number(iso.slice(5, 7)) + '月' + Number(iso.slice(8, 10)) + '日'; }
@@ -144,7 +155,7 @@
     if (!g.stores.length) throw fail(opts.area + 'に、' + plan.name + 'を扱う店がありません。');
     var sty = Styles(tpl.styles);
     var nS = g.stores.length;
-    var COL = { st0: STORE_COL, stN: STORE_COL + nS - 1, tot: STORE_COL + nS, cs: STORE_COL + nS + 1 };
+    var COL = { st0: STORE_COL, stN: STORE_COL + nS - 1, tot: STORE_COL + nS, cs: STORE_COL + nS + 1, ly: STORE_COL + nS + 2, lyr: STORE_COL + nS + 3 }; // ly・lyr＝前年・前年比（PO 12/22）
     var name = 'Ｒ' + (planBook.year - 2018) + plan.name + '計画 (' + opts.area + ')'; // 見本のシート名（Ｒ8シャンメリー計画 (首都圏)）
     var rows = new Map(), merges = [], breaks = [];
     var rateStyle = new Map();
@@ -199,7 +210,7 @@
       r = b.plan; rowAt(r, T.plan); put(r, 8, '計画数');
       eachStore(function (c) { fx(r, c, total ? sumOf(c, 'plan') : A(c, b.buy) + '*' + AD(4, b.d0)); }); // 元の表の「ほかの商品の入数を指す式」を直す
       fx(r, COL.tot, rowSum(r));
-      if (!total) fx(r, COL.cs, A(COL.tot, r) + '/' + A(4, b.d0));
+      if (!total) fx(r, COL.cs, 'ROUND(' + A(COL.tot, r) + '/' + A(4, b.d0) + ',1)'); // ケース（割り切れない数で列からはみ出して ### にならないよう小数1桁・PO 12/22）
       b.acts.forEach(function (ar, k) {
         rowAt(ar, k === 0 ? T.act0 : (k === b.acts.length - 1 ? T.actLast : T.actMid));
         put(ar, 8, actLabels[k]);
@@ -213,7 +224,7 @@
       r = b.rest; rowAt(r, T.rest); put(r, 8, '残数');
       eachStore(function (c) { fx(r, c, A(c, b.plan) + '-' + A(c, b.total)); });
       fx(r, COL.tot, rowSum(r));
-      if (!total) fx(r, COL.cs, A(COL.tot, r) + '/' + A(4, b.d0));
+      if (!total) fx(r, COL.cs, 'ROUND(' + A(COL.tot, r) + '/' + A(4, b.d0) + ',1)');
       r = b.rate; rowAt(r, T.rate); put(r, 8, '消化率');
       rangeOf(COL.st0, COL.tot).forEach(function (c) { fx(r, c, 'IF(N(' + A(c, b.plan) + ')=0,"",' + A(c, b.total) + '/' + A(c, b.plan) + ')'); rate(r, c); });
       if (lyRows) {
@@ -238,23 +249,36 @@
     var blocks = [], order = [], catBlocks = []; var top = 1; // blocks＝商品の塊・order＝並びの順の全部の塊（改ページ用）
     var multi = new Set(items.map(function (it) { return it.category; })).size > 1; // 区分が2つ以上＝区分ごとの計の塊も
     /** 足し上げの塊（区分の計・全計）: parts（商品の塊）を店ごとに足す。おせちの形の「一番下は全計」と同じ */
-    /** 区分（cat＝区分の名前・null＝全部）の、gather の列 i の前年の売れた数（店×商品の和・前年の行が無ければ null） */
-    function lyOf(cat, i) {
+    /** 数える商品: pick＝{ jan（1品） } か { cat（区分の名前・null＝全部） } */
+    function picked(pick, c, it) { return pick.jan ? it.jan === pick.jan : (pick.cat === null || c.name === pick.cat); }
+    /** gather の列 i の前年の売れた数（店×商品の和・前年の行が無ければ null） */
+    function lyOf(pick, i) {
       var s = 0, any = false;
       g.cats.forEach(function (c) {
-        if (cat !== null && c.name !== cat) return;
-        c.items.forEach(function (it) { allStores.forEach(function (st) { var cell = st.cells.get(it.jan); var x = cell && cell.lyDay ? cell.lyDay[i] : null; if (x !== null && x !== undefined) { any = true; s += x; } }); });
+        c.items.forEach(function (it) { if (!picked(pick, c, it)) return; allStores.forEach(function (st) { var cell = st.cells.get(it.jan); var x = cell && cell.lyDay ? cell.lyDay[i] : null; if (x !== null && x !== undefined) { any = true; s += x; } }); });
       });
       return any ? s : null;
     }
-    /** 区分（cat＝区分の名前・null＝全部）の前年同日（前年の日ごとの数と同じ店×商品の、今年の実績の最後の日までの前年の和・無ければ null） */
-    function lySameOf(cat) {
+    /** 前年同日（前年の日ごとの数と同じ店×商品の、今年の実績の最後の日までの前年の和・無ければ null） */
+    function lySameOf(pick) {
       var s = 0, any = false;
       g.cats.forEach(function (c) {
-        if (cat !== null && c.name !== cat) return;
-        c.items.forEach(function (it) { allStores.forEach(function (st) { var cell = st.cells.get(it.jan); if (!cell || !cell.lyDay) return; var x = g.hasLy ? cell.lySame : cell.lyS; if (x !== null && x !== undefined) { any = true; s += x; } }); });
+        c.items.forEach(function (it) { if (!picked(pick, c, it)) return; allStores.forEach(function (st) { var cell = st.cells.get(it.jan); if (!cell || !cell.lyDay) return; var x = g.hasLy ? cell.lySame : cell.lyS; if (x !== null && x !== undefined) { any = true; s += x; } }); });
       });
       return any ? s : null;
+    }
+    /** 塊の右の「前年」「前年比」の2列（PO 12/22）。書式は合計の列を写す。前年比＝今年 ÷ 前年（前年が空か 0・今年の数がまだ無い行は空） */
+    function lyCols(b, pick) {
+      var like = function (r, c) { cellOf(r, c).s = cellOf(r, COL.tot).s; };
+      var ratio = function (r) {
+        fx(r, COL.lyr, 'IF(OR(N(' + A(COL.ly, r) + ')=0,' + A(COL.tot, r) + '=""),"",' + A(COL.tot, r) + '/' + A(COL.ly, r) + ')');
+        cellOf(r, COL.lyr).s = sty.withFmt(cellOf(b.rate, COL.tot).s, LYR_FMT);
+      };
+      put(b.head, COL.ly, '前年'); like(b.head, COL.ly); put(b.head, COL.lyr, '前年比'); like(b.head, COL.lyr);
+      b.acts.forEach(function (ar, k) {
+        put(ar, COL.ly, lyOf(pick, actCols[k])); like(ar, COL.ly); like(ar, COL.lyr); ratio(ar);
+      });
+      put(b.total, COL.ly, lySameOf(pick)); like(b.total, COL.ly); ratio(b.total); // 前年同日・前年同日比（PO 12/21「前年同日比＝進捗率」）
     }
     function sumBlock(label, parts, cat) {
       var tb = layout(top, 1);
@@ -273,14 +297,7 @@
         fx(tb.rest, COL.tot, A(COL.tot, tb.plan) + '-' + A(COL.tot, tb.total));
       }
       eachStore(function (c) { tb.acts.forEach(function (ar, k) { var x = parts.map(function (b) { return A(c, b.acts[k]); }).join(','); fx(ar, c, 'IF(COUNT(' + x + ')=0,"",SUM(' + x + '))'); }); });
-      // 前年（PO 12/21「カテゴリごと合計・商品群ごと合計に前年の実績を併記」）: 合計のすぐ右に、日ごとの前年の同じ月日の売れた数。書式は合計の列を写す
-      var like = function (r) { cellOf(r, COL.cs).s = cellOf(r, COL.tot).s; };
-      put(tb.head, COL.cs, '前年'); like(tb.head);
-      tb.acts.forEach(function (ar, k) { put(ar, COL.cs, lyOf(cat, actCols[k])); like(ar); });
-      // 合計の右＝前年同日（今年の実績の最後の日までの前年の同じ月日の和）・消化率の右＝前年同日比（合計 ÷ 前年同日）。店舗向けの計の下の前年の行と同じ数（PO 12/21「カテゴリごとに前年同日比＝進捗率」）
-      put(tb.total, COL.cs, lySameOf(cat)); like(tb.total);
-      fx(tb.rate, COL.cs, 'IF(N(' + A(COL.cs, tb.total) + ')=0,"",' + A(COL.tot, tb.total) + '/' + A(COL.cs, tb.total) + ')'); like(tb.rate);
-      cellOf(tb.rate, COL.cs).s = sty.withFmt(cellOf(tb.rate, COL.cs).s, LYR_FMT);
+      lyCols(tb, { cat: cat });
       order.push(tb); top = tb.gap + 1;
       return tb;
     }
@@ -313,7 +330,7 @@
         fx(b.plan, COL.tot, rowSum(b.plan) + '+' + aP);
         fx(b.rest, COL.tot, A(COL.tot, b.plan) + '-' + A(COL.tot, b.total));
       }
-      if (it.olds && it.olds.length) put(b.d0 + 1, 1, '旧 ' + it.olds.join('・')); // 同じ商品の旧JAN（数に合算）を JAN の下に（PO 12/21）
+      (it.olds || []).forEach(function (o, k) { put(b.d0 + 1 + k, 1, '旧 ' + o); var oc = cellOf(b.d0 + 1 + k, 1); oc.s = sty.withShrink(oc.s || 0); }); // 同じ商品の旧JAN（数に合算）を JAN の下に1行に1つ（PO 12/21・列に入らない分は縮小 12/22）
       eachStore(function (c, s) {
         var cell = s.cells.get(it.jan);
         b.acts.forEach(function (ar, k) { put(ar, c, cell ? cell.q[actCols[k]] : null); });
@@ -321,6 +338,7 @@
         put(b.sales, c, amt);
         if (lyRows) put(b.lyS, c, cell ? cell.lyS : null); // 前年に行の無い店は空（0 と見せない）
       });
+      lyCols(b, { jan: it.jan });
       blocks.push(b); order.push(b); catBlocks.push(b); top = b.gap + 1;
       // 区分の終わり（商品は区分の順に並ぶ＝gather の cats の順）に「〇〇計」（区分が2つ以上の本だけ）
       var next = items[bi + 1];
@@ -343,9 +361,9 @@
     // 列の幅（ひな形の列を写す）
     var colDef = function (tc) { return tpl.cols.find(function (x) { return x.min <= tc && tc <= x.max; }); };
     var colXml = '<cols>';
-    for (var c = 1; c <= COL.cs; c++) { var def = colDef(c === COL.cs ? tpl.totalCol : srcCol(c)); if (def) colXml += '<col min="' + c + '" max="' + c + '" ' + def.attrs + '/>'; } // ＣＳ の列は計の塊の前年も入る＝合計の列と同じ幅
+    for (var c = 1; c <= COL.lyr; c++) { var def = colDef(c >= COL.cs ? tpl.totalCol : srcCol(c)); if (def) colXml += '<col min="' + c + '" max="' + c + '" ' + def.attrs + '/>'; } // ＣＳ・前年・前年比の列は合計の列と同じ幅
     var tailDef = colDef(tpl.csCol + 1);
-    if (tailDef) colXml += '<col min="' + (COL.cs + 1) + '" max="256" ' + tailDef.attrs + '/>';
+    if (tailDef) colXml += '<col min="' + (COL.lyr + 1) + '" max="256" ' + tailDef.attrs + '/>';
     colXml += '</cols>';
     // 表示: 見本と同じ（改ページの見え方・倍率）＋商品の列（A〜H）を固定（店を右へ送っても、どの商品の数かが見える・紙の形は変わらない）
     var view = '<sheetViews><sheetView tabSelected="1" ' + tpl.viewAttrs + '><pane xSplit="8" topLeftCell="I1" activePane="topRight" state="frozen"/><selection pane="topRight" activeCell="I1" sqref="I1"/></sheetView></sheetViews>';
@@ -363,13 +381,22 @@
     var nf = 0, answers = [];
     rows.forEach(function (row, r) { row.cells.forEach(function (cell, c) { if (cell.f) { nf++; answers.push([cell, calc.value(name, r, c)]); } }); });
     answers.forEach(function (x) { x[0].v = x[1]; });
+    // 数の升は、列に入らなければ縮小（### にしない・PO 12/22「表示のエラー」）。表示形式の無い割り切れない数（入数に満たない納品のケースなど）は小数1桁で見せる（値は丸めない）
+    rows.forEach(function (row) {
+      row.cells.forEach(function (cell, c) {
+        if (typeof cell.v !== 'number') return;
+        var s0 = cell.s || 0;
+        if (c >= COL.st0 && Math.abs(cell.v - Math.round(cell.v)) > 1e-9 && sty.isGeneral(s0)) s0 = sty.withFmt(s0, '0.0');
+        cell.s = sty.withShrink(s0);
+      });
+    });
     var sst = new P.Sst();
     var bytes = await P.pack({
       sheets: [{ name: name, xml: P.sheetXml(sheet, sst) }], styles: sty.xml(), theme: tpl.theme, sst: sst,
-      names: [{ name: '_xlnm.Print_Area', sheet: 0, ref: P.qname(name) + '!$A$1:$' + cn(COL.cs) + '$' + last }], active: 0
+      names: [{ name: '_xlnm.Print_Area', sheet: 0, ref: P.qname(name) + '!$A$1:$' + cn(COL.lyr) + '$' + last }], active: 0
     }, { when: opts.when });
     var upto = g.asOf ? ' ' + Number(g.asOf.slice(5, 7)) + '月' + Number(g.asOf.slice(8, 10)) + '日まで' : '';
-    return { bytes: bytes, fileName: '消化率表 ' + opts.area + plan.name + '（本部向け）' + upto + '.xlsx', sheets: [name], formulas: nf, asOf: g.asOf, days: g.days, spans: g.spans, mDays: g.mDays };
+    return { bytes: bytes, fileName: '消化率表 ' + S.bookLabel(opts.area, plan) + '（本部向け）' + upto + '.xlsx', sheets: [name], formulas: nf, asOf: g.asOf, days: g.days, spans: g.spans, mDays: g.mDays };
   }
 
   var api = { build: build, loadTemplate: loadTemplate };
