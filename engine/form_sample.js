@@ -2,7 +2,7 @@
 //   書式（字・罫線・塗り・行の高さ・列の幅・結合・印刷・固定）は、見本から作ったひな形（template/おせち形_ひな形.xlsx）の行を写す。
 //   計算で出せる所は式（合計・消化率・残数・小計・エリア計＝店のシートの足し上げ）。式の答えも入れる（開いた直後から数が見える）。
 //   店のシートに入れる値: 計画（納品数の合計）・日ごとの売れた数と金額（店に初めて納める日から・入っていない日は空）。
-//   一覧の終わりに部門の全計の行。カテゴリ計と全計のすぐ下に「前年」の行＝日の列ごとの前年の同じ月日の売れた数（見本の欄外の前年の進み方を、計に並べる。PO 2026-12-21）。前年の行の 合計＝前年同日・消化率の列＝前年同日比（今年 ÷ 前年同日）。旧JAN のある商品は JAN の下に「旧 …」。
+//   一覧の終わりに部門の全計の行。カテゴリ計と全計のすぐ下に「前年」の行＝日の列ごとの前年の同じ月日の売れた数（見本の欄外の前年の進み方を、計に並べる。PO 2026-12-21）。前年の行の 合計＝前年同日。その下に「前年比」の行＝日の列ごとと合計の 今年 ÷ 前年（PO 2026-12-22「進捗率がわかるように」）。旧JAN のある商品は JAN の下に「旧 …」。
 //   前年（前年の計画がある商品群だけ）: 残数の右に 前年同日の消化率・差（pt）と、その元の 前年の計画・前年同日までの売れた数（PO 2026-12-15）。
 //   前年の計画が無い商品群: 残数の右に 前年同日までの売れた数・前年比（合計 ÷ 前年同日・100% 以上は青・未満は赤）の2列（PO 2026-12-17）。
 //   名前・規格・メーカーが列に入らないときは、少しなら縮小・長ければ改行して行を高くする（PO 2026-12-15「見切れを無くす」）。
@@ -186,6 +186,8 @@
       }
       return any ? [q, a] : null;
     }
+    // 列ごとの前年の日: まとめの列の途中までしか今年の実績が無いときは、前年もその日まで（今年と同じ日数で比べる・前年の列の和＝前年同日。PO 12/22）。先の列は前年の全部の日
+    var lyDays = colsDays.map(function (ds) { return asOf && ds.length && ds[0] <= asOf ? ds.filter(function (d) { return d <= asOf; }) : ds; });
     function lyCol(jan, code, ds) {
       var q = 0, any = false;
       for (var i = 0; i < ds.length; i++) { var got = ledger.get(S.lastYear(ds[i]), jan, code, opts.area); if (got) { any = true; q += got[0]; } }
@@ -214,7 +216,7 @@
         // 前年の日ごとの数（計の下の「前年」の行・PO 12/21）: 前年同日と同じ店×商品だけ（前年の計画がある商品群＝前年の計画と前年の数がある所・ほか＝計画か今年の売れた数がある所）。
         //   列ごとに前年の同じ月日の和（今年の実績の最後の日より後も＝前年の進み方を先まで見せる）・前年の行が1日も無い列は空
         cell.lyDay = null;
-        if (hasLy ? cell.lyPlan !== null : (!blank && ((cell.plan || 0) > 0 || cell.q.some(function (x) { return !!x; }) || cell.ap))) cell.lyDay = colsDays.map(function (ds) { return lyCol(it.jan, code, ds); });
+        if (hasLy ? cell.lyPlan !== null : (!blank && ((cell.plan || 0) > 0 || cell.q.some(function (x) { return !!x; }) || cell.ap))) cell.lyDay = lyDays.map(function (ds) { return lyCol(it.jan, code, ds); });
         cells.set(it.jan, cell);
       });
       return { code: code, name: s.short, cells: cells };
@@ -285,10 +287,11 @@
     var RFMT = '[Red][<99.95]0.0"%";[Blue][>=99.95]0.0"%";0.0"%"';
     function ratioF(q) {
       fx(q, COL.Z, 'IF(N(' + A(COL.Y, q) + ')=0,"",' + A(COL.V, q) + '/' + A(COL.Y, q) + '*100)'); // 前年が空か 0 なら空
-      var zc = cellOf(q, COL.Z); zc.s = sty.variant(zc.s, { fmt: RFMT }); fmtCells.push(q + ':' + COL.Z);
+      rateFmt(q, COL.Z, RFMT);
     }
     var PCT = '0.00"%"'; // 消化率に % を付ける（値は今までどおり 100 倍の数・見本の 0.00 に字を足すだけ・PO 12/17）
-    function pct(q, c) { var cell = cellOf(q, c); cell.s = sty.variant(cell.s, { fmt: PCT }); fmtCells.push(q + ':' + c); }
+    function rateFmt(q, c, fmt) { var cell = cellOf(q, c); cell.s = sty.variant(sty.variant(cell.s, { fmt: fmt }), { shrink: true }); fmtCells.push(q + ':' + c); fitCells.push(q + ':' + c); } // 率は列に入らなければ縮小（1000% を超えても ### にしない・PO 12/22）
+    function pct(q, c) { rateFmt(q, c, PCT); }
     function rateW(q) { fx(q, COL.W, 'IF(' + A(COL.L, q) + '=0,"",' + A(COL.V, q) + '/' + A(COL.L, q) + '*100)'); pct(q, COL.W); }
     function cellOf(r, c) { var row = rows.get(r); var cell = row.cells.get(c); if (!cell) { cell = {}; row.cells.set(c, cell); } return cell; }
     function put(r, c, v) { var cell = cellOf(r, c); cell.v = v; cell.f = null; }
@@ -310,12 +313,16 @@
         else if (st) put(q, c, lyOfCat(cat, c - COL.M));
         else fx(q, c, sum3b(c, q));
       }
-      // 合計の列＝前年同日（今年の実績の最後の日までの、前年の同じ月日の和＝計の行の右の前年同日と同じ数）・消化率の列＝前年同日比（今年の合計 ÷ 前年同日）
-      //   （PO 12/21「カテゴリごとに前年同日比＝進捗率」「合計欄の下に前年の数字」）。計の行（2行上）の数を指す＝右の前年の列と食い違わない
-      var s = q - 2, lyc = lyOn ? COL.AB : COL.Y;
+      // 合計の列＝前年同日（今年の実績の最後の日までの、前年の同じ月日の和＝計の行の右の前年同日と同じ数・PO 12/21「合計欄の下に前年の数字」）。計の行（2行上）の数を指す＝右の前年の列と食い違わない
+      var s = q - 2, p = q + 1, lyc = lyOn ? COL.AB : COL.Y;
       fx(q, COL.V, 'IF(' + A(lyc, s) + '="","",' + A(lyc, s) + ')');
-      fx(q, COL.W, 'IF(N(' + A(COL.V, q) + ')=0,"",' + A(COL.V, s) + '/' + A(COL.V, q) + '*100)');
-      var wc = cellOf(q, COL.W); wc.s = sty.variant(wc.s, { fmt: RFMT }); fmtCells.push(q + ':' + COL.W);
+      // すぐ下の行＝前年比（今年 ÷ 前年・PO 12/22「進捗率がわかるように」）: 日の列＝その列の計 ÷ 前年・合計の列＝前年同日比。
+      //   前年が空か 0・今年の数がまだ無い列は空
+      rowAt(p, T.subA); put(p, 11, '前年比'); fit(p, 11, '前年比');
+      for (var c2 = COL.M; c2 <= COL.V; c2++) {
+        fx(p, c2, 'IF(OR(N(' + A(c2, q) + ')=0,' + A(c2, s) + '=""),"",' + A(c2, s) + '/' + A(c2, q) + '*100)');
+        rateFmt(p, c2, RFMT);
+      }
     }
     function lyOfCat(cat, i) {
       var s = 0, any = false;
@@ -408,7 +415,7 @@
         ratioF(r);
       }
       subRows.push(r); r += 2;
-      lyDayRow(r, cat); lyDayRows.push(r); r++;
+      lyDayRow(r, cat); lyDayRows.push(r); r += 2; // 前年・前年比
       rowAt(r, T.catGap); r++;
       if (ci > 0 && htSum(pageStart, r - 1) > PAGE_PT) { breaks.push(top - 1); pageStart = top; }
     });
@@ -430,10 +437,10 @@
     if (lyOn) lyF(r);
     if (lySOn) ratioF(r);
     r += 2;
-    lyDayRow(r, null); r++;
+    lyDayRow(r, null); r += 2;
     rowAt(r, T.lastGap);
     if (htSum(pageStart, r) > PAGE_PT && g.cats.length > 1) breaks.push(totR - 1);
-    var listEnd = totR + 2; // 全計の前年の行まで
+    var listEnd = totR + 3; // 全計の前年比の行まで
     function htSum(a, b) { var t2 = 0; for (var i = a; i <= b; i++) t2 += htOf(i); return t2; }
     // 消化率・残数（と前年の消化率・差）の列は、どのシートも4行目から下を塗る（エリア計の見本と同じ見え方・見本に塗りが無いエリアも同じ色で）
     var hlCols = [COL.W, COL.X].concat(lyOn || lySOn ? [COL.Y, COL.Z] : []); // 前年の計画が無い商品群の 前年同日・前年比 も同じ塗り
@@ -511,7 +518,7 @@
     sheets.forEach(function (s, i) { names.push({ name: '_xlnm.Print_Area', sheet: i, ref: s.printArea }); names.push({ name: '_xlnm.Print_Titles', sheet: i, ref: s.printTitles }); });
     var bytes = await P.pack({ sheets: out, styles: ctx.sty.xml(), theme: tpl.theme, sst: sst, names: names, active: 0 }, { when: opts.when });
     var upto = g.asOf ? ' ' + Number(g.asOf.slice(5, 7)) + '月' + Number(g.asOf.slice(8, 10)) + '日まで' : '';
-    return { bytes: bytes, fileName: '消化率表 ' + opts.area + plan.name + upto + '.xlsx', sheets: sheets.map(function (s) { return s.name; }), formulas: nf, asOf: g.asOf, days: g.days, spans: g.spans, mDays: g.mDays,
+    return { bytes: bytes, fileName: '消化率表 ' + S.bookLabel(opts.area, plan) + upto + '.xlsx', sheets: sheets.map(function (s) { return s.name; }), formulas: nf, asOf: g.asOf, days: g.days, spans: g.spans, mDays: g.mDays,
       trace: sheets.map(function (s) { return { name: s.name, k: g.k, rows: Array.from(s.rows.entries()).map(function (x) { return [x[0], x[1].tpl]; }), fit: s.fit, tall: s.tall, fmt: s.fmt, colMap: s.colMap, hlNew: s.hlNew, hlFill: s.hlFill, hlArea: s.hlArea, center: s.center, lyCells: s.lyCells }; }), lyMode: g.lyMode };
   }
 

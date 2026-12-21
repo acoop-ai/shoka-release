@@ -7,7 +7,7 @@
   'use strict';
   var C = window.APP_CONFIG || {};
   var S = window.Shoka, F = window.ShokaFormSample, FS = window.ShokaFormShan, BK = window.BumonBook, V = window.BumonView, X = window.YakuinXlsx;
-  var APP_BUILD = 'shoka-web-0.5.1'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
+  var APP_BUILD = 'shoka-web-0.5.2'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
   var SESSION_KEY = 'shoka-session-v1';
   // 表の形（PO 2026-12-21）: 店舗向け＝見本 3-1/3-2 の形（店ごとのシート）・本部向け＝バイヤーの進捗リストの縦の形。その人のブラウザが覚え、どの商品群も出力も同じ形
   var FORM_KEY = 'shoka-form-v1';
@@ -450,7 +450,7 @@
     }
     if (t.neg) notes += '<div class="notebox"><b>残数がマイナスの商品×店 ' + t.neg + '</b>＝送り込みより前に仕入れを起こしていた、と判定しています（Excel の残数のマイナス）。</div>';
     var chk = checksOf(p);
-    if (chk.length) notes += '<div class="notebox"><b>計画表に確かめの要る商品 ' + chk.length + '品</b>（数は「ケース×入数」で出しています）<details><summary>見る</summary><ul class="chk">' + chk.map(function (c) {
+    if (chk.length) notes += '<div class="notebox"><b>計画表に確かめの要る商品 ' + chk.length + '品</b>' + (chk.some(function (c) { return c.rows.some(function (r) { return /入数|計算値/.test(r.what); }); }) ? '（数は「ケース×入数」で出しています）' : '') + '<details><summary>見る</summary><ul class="chk">' + chk.map(function (c) {
       return '<li><b>' + esc(c.it.name) + '</b><span class="jan">' + esc(c.it.jan) + '</span><ul>' + c.rows.map(function (r) { return '<li>' + (r.stores.length ? '<span class="st">' + r.stores.map(esc).join('・') + '</span>：' : '') + esc(r.what) + '</li>'; }).join('') + '</ul></li>';
     }).join('') + '</ul></details></div>';
     $('notes').innerHTML = notes;
@@ -525,7 +525,7 @@
     if (!st.area) { clearViewer('この商品群には、店に納める商品がありません。'); return; }
     var b = getBook(p, st.area);
     if (b.state === 'busy') {
-      clearViewer(st.area + plan().name + 'の本を作っています…');
+      clearViewer(S.bookLabel(st.area, plan()) + 'の本を作っています…');
       b.promise.then(function () { var q = plan(); if (q && b.key === bookKey(q, st.area)) showBook(q); });
       return;
     }
@@ -636,6 +636,8 @@
     over.forEach(function (o) {
       o.td.title = o.td.textContent;
       if (o.td.classList.contains('sh')) { if (o.fs) o.td.style.fontSize = o.fs + 'px'; return; }
+      var t = o.td.textContent, dot = t.indexOf('.'); // 表示形式の無い割り切れない数は、Excel と同じに、列に入る桁まで丸める（### にしない・PO 12/22）
+      if (dot > 0 && t.length - dot > 4 && isFinite(Number(t))) { var keep = Math.floor((o.cw - CELL_PAD) / (o.sw - CELL_PAD) * t.length) - dot - 1; if (keep >= 0) { o.td.textContent = String(Number(Number(t).toFixed(keep))); return; } }
       o.td.textContent = new Array(Math.max(2, Math.floor(o.cw / 8))).join('#');
     });
     // 字は大きさに比例して縮まないことがある（字の間・最小の幅）＝縮めたあともはみ出す物だけ、もう1回（測る→まとめて直す）
@@ -682,9 +684,9 @@
     var t0 = performance.now(), got = [], ng = [], form = st.form; // 出力は選んでいる形（押した時の形のまま・途中で切り替えても混ざらない）
     try {
       for (var i = 0; i < list.length; i++) {
-        busy(true, '本を作っています ' + (i + 1) + ' / ' + list.length + '（' + list[i].area + list[i].p.name + '）');
+        busy(true, '本を作っています ' + (i + 1) + ' / ' + list.length + '（' + S.bookLabel(list[i].area, list[i].p) + '）');
         await new Promise(function (r) { setTimeout(r, 0); }); // 数を出してから作る（止まって見せない）
-        try { got.push(await bookRes(list[i].p, list[i].area, form)); } catch (e) { ng.push(list[i].area + list[i].p.name + '：' + (e.message || e)); }
+        try { got.push(await bookRes(list[i].p, list[i].area, form)); } catch (e) { ng.push(S.bookLabel(list[i].area, list[i].p) + '：' + (e.message || e)); }
       }
       var ngText = ng.length ? '・作れなかった本 ' + ng.length + '冊（' + ng.join('／') + '）' : '';
       if (!got.length) { $('outMsg').textContent = '作れませんでした' + ngText; return; }

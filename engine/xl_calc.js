@@ -1,7 +1,7 @@
 // 式の答えを出す小さな部品（外の部品なし・ブラウザと Node で同じ）。
 //   書き出す Excel の式は、ここで計算した答えを <v> に入れる（開いた直後・プレビューでも数が見える）。
 //   扱える形: 数・"文字"・セル（A1 / $A$1 / シート名!A1 / 'シート:シート'!A1＝3D）・範囲・+ - * /・単項の -・比べる（= <> < > <= >=）・かっこ
-//   関数: SUM・SUMIF（等しい だけ）・COUNT・N・OR・IF・ROUNDDOWN・IFERROR。それ以外は Error（作る側の間違いとして止める）。
+//   関数: SUM・SUMIF（等しい だけ）・COUNT・N・OR・IF・ROUND・ROUNDDOWN・IFERROR。それ以外は Error（作る側の間違いとして止める）。
 (function (root) {
   'use strict';
   var DIV0 = { error: '#DIV/0!' };
@@ -186,6 +186,7 @@
         }
         case 'IF': { var c = ev(a[0], cur); if (isErr(c)) return c; var yes = c === true || (typeof c === 'number' && c !== 0); return yes ? ev(a[1], cur) : (a.length > 2 ? ev(a[2], cur) : false); }
         case 'IFERROR': { var v1 = ev(a[0], cur); return isErr(v1) ? ev(a[1], cur) : v1; }
+        case 'ROUND': { var x5 = num(ev(a[0], cur)), d5 = num(ev(a[1], cur)); if (isErr(x5)) return x5; var f5 = Math.pow(10, d5); return (x5 < 0 ? -1 : 1) * Math.floor(Math.abs(x5) * f5 + 0.5 + 1e-9) / f5; }
         case 'ROUNDDOWN': { var x = num(ev(a[0], cur)), d = num(ev(a[1], cur)); if (isErr(x)) return x; var f = Math.pow(10, d); return (x < 0 ? -1 : 1) * Math.floor(Math.abs(x) * f + 1e-9) / f; }
       }
       throw new Error('この部品では計算できない関数です: ' + n.name);
