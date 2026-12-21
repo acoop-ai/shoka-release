@@ -17,6 +17,7 @@
   var P = isNode ? require('./xl_pack.js') : root.ShokaPack;
   var C = isNode ? require('./xl_calc.js') : root.ShokaCalc;
   var F = isNode ? require('./form_sample.js') : root.ShokaFormSample;
+  var S = isNode ? require('./sellthrough.js') : root.Shoka;
 
   // ひな形（進捗リストの1つめの塊）の行番号
   var T = { code1: 1, codeN: 19, head: 2, deliv: 3, buy: 4, plan: 5, act0: 6, actMid: 7, actLast: 11, total: 12, rest: 13, rate: 14, sales: 15, avg: 16, profit: 17, gap: 18 };
@@ -136,7 +137,7 @@
     var allStores = g.stores.slice(); // 計の塊の前年の列は、出さない店・商品も数える（店舗向けの計の下の前年の行と同じ数）
     var items = []; g.cats.forEach(function (c) { c.items.forEach(function (it) { items.push(it); }); });
     // 計画も売れた数も無い店・商品は出さない（バイヤーの進捗リストと同じ・計画の無い店や計画 0 の商品で列と塊を空けない。PO 12/15）
-    var live = function (cell) { return !!cell && !cell.blank && ((cell.plan || 0) > 0 || cell.q.some(function (x) { return !!x; })); };
+    var live = function (cell) { return !!cell && !cell.blank && ((cell.plan || 0) > 0 || cell.q.some(function (x) { return !!x; }) || !!cell.ap); };
     items = items.filter(function (it) { return g.stores.some(function (s) { return live(s.cells.get(it.jan)); }); });
     g.stores = g.stores.filter(function (s) { return items.some(function (it) { return live(s.cells.get(it.jan)); }); });
     if (!items.length) throw fail(opts.area + 'に、' + plan.name + 'の商品がありません。');
@@ -266,6 +267,11 @@
       eachStore(function (c) { fx(tb.d0, c, sumOf(c, 'buy')); });
       fx(tb.d0, COL.tot, rowSum(tb.d0));
       lowerRows(tb, true, sumOf);
+      if (g.areaMode) {
+        eachStore(function (c) { put(tb.plan, c, null); put(tb.rest, c, null); });
+        fx(tb.plan, COL.tot, 'SUM(' + parts.map(function (b) { return A(COL.tot, b.plan); }).join(',') + ')');
+        fx(tb.rest, COL.tot, A(COL.tot, tb.plan) + '-' + A(COL.tot, tb.total));
+      }
       eachStore(function (c) { tb.acts.forEach(function (ar, k) { var x = parts.map(function (b) { return A(c, b.acts[k]); }).join(','); fx(ar, c, 'IF(COUNT(' + x + ')=0,"",SUM(' + x + '))'); }); });
       // 前年（PO 12/21「カテゴリごと合計・商品群ごと合計に前年の実績を併記」）: 合計のすぐ右に、日ごとの前年の同じ月日の売れた数。書式は合計の列を写す
       var like = function (r) { cellOf(r, COL.cs).s = cellOf(r, COL.tot).s; };
@@ -289,7 +295,7 @@
         var r = b.d0 + k; rowAt(r, T.deliv);
         if (k === 0) {
           put(r, 1, String(it.jan)); put(r, 2, it.name || ''); put(r, 3, it.spec || ''); put(r, 4, irisu);
-          put(r, 5, typeof it.cost === 'number' ? it.cost : null); put(r, 6, typeof it.price === 'number' ? it.price : null);
+          var pr = S.priceOf(it, opts.area); put(r, 5, pr.cost); put(r, 6, pr.price); // エリアの値段（PO 12/21）
           fx(r, 7, 'IF(N(' + A(6, r) + ')=0,"",1-' + A(5, r) + '/' + A(6, r) + ')');
         }
         put(r, 8, d ? dayLabel(d) : null);
@@ -301,6 +307,12 @@
         fx(r, COL.tot, rowSum(r));
       });
       lowerRows(b, false);
+      var aP = S.areaPlanOf(it, opts.area);
+      if (aP) { // エリアの合計だけの計画（東北の進捗表・PO 12/21）
+        eachStore(function (c, s) { var cell = s.cells.get(it.jan); if (cell && cell.ap) { put(b.plan, c, null); put(b.rest, c, null); } });
+        fx(b.plan, COL.tot, rowSum(b.plan) + '+' + aP);
+        fx(b.rest, COL.tot, A(COL.tot, b.plan) + '-' + A(COL.tot, b.total));
+      }
       if (it.olds && it.olds.length) put(b.d0 + 1, 1, '旧 ' + it.olds.join('・')); // 同じ商品の旧JAN（数に合算）を JAN の下に（PO 12/21）
       eachStore(function (c, s) {
         var cell = s.cells.get(it.jan);

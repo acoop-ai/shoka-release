@@ -199,6 +199,7 @@
         var dl = (it.deliv && it.deliv[code]) || [];
         var first = null; dl.forEach(function (x) { if (x[0] && (!first || x[0] < first)) first = x[0]; });
         var cell = { blank: blank, plan: dl.length ? dl.reduce(function (t, x) { return t + x[1]; }, 0) : null, q: [], a: [] };
+        cell.ap = !blank && cell.plan === null && S.areaPlanOf(it, opts.area) > 0; // エリアの合計の計画だけ（東北の進捗表・PO 12/21）
         colsDays.forEach(function (ds, i) { var g = blank ? null : sumCol(it.jan, code, ds, first); cell.q[i] = g ? g[0] : null; cell.a[i] = g ? g[1] : null; });
         // 前年（画面と同じ決まり）: 前年の計画と前年の数の両方がある所だけ。前年同日まで＝同じ月日の列（今年の実績がある最後の日まで）の前年の数
         cell.lyPlan = null; cell.lySame = null; cell.lyS = null;
@@ -209,16 +210,17 @@
           if (lyAny) { cell.lyPlan = lp; cell.lySame = asOf ? lyq : null; }
         }
         // 前年の計画が無い商品群: 前年同日までの売れた数（計画か今年の売れた数がある所だけ・前年に行の無い所は空＝画面の buildView と同じ。PO 12/17）
-        if (!hasLy && !blank && ((cell.plan || 0) > 0 || cell.q.some(function (x) { return !!x; }))) cell.lyS = S.lySame(ledger, it.jan, code, opts.area, flatDays, asOf);
+        if (!hasLy && !blank && ((cell.plan || 0) > 0 || cell.q.some(function (x) { return !!x; }) || cell.ap)) cell.lyS = S.lySame(ledger, it.jan, code, opts.area, flatDays, asOf);
         // 前年の日ごとの数（計の下の「前年」の行・PO 12/21）: 前年同日と同じ店×商品だけ（前年の計画がある商品群＝前年の計画と前年の数がある所・ほか＝計画か今年の売れた数がある所）。
         //   列ごとに前年の同じ月日の和（今年の実績の最後の日より後も＝前年の進み方を先まで見せる）・前年の行が1日も無い列は空
         cell.lyDay = null;
-        if (hasLy ? cell.lyPlan !== null : (!blank && ((cell.plan || 0) > 0 || cell.q.some(function (x) { return !!x; })))) cell.lyDay = colsDays.map(function (ds) { return lyCol(it.jan, code, ds); });
+        if (hasLy ? cell.lyPlan !== null : (!blank && ((cell.plan || 0) > 0 || cell.q.some(function (x) { return !!x; }) || cell.ap))) cell.lyDay = colsDays.map(function (ds) { return lyCol(it.jan, code, ds); });
         cells.set(it.jan, cell);
       });
       return { code: code, name: s.short, cells: cells };
     });
-    return { v: v, mDays: mDays, days: days, spans: spans, k: days.length, stores: stores, cats: cats, asOf: asOf, hasLy: hasLy, lyMode: hasLy ? 'plan' : 'same' };
+    var areaMode = items.some(function (it) { return S.areaPlanOf(it, opts.area) > 0; }); // エリアの合計だけの計画がある本＝店の計の消化率・残数は出さない
+    return { v: v, mDays: mDays, days: days, spans: spans, k: days.length, stores: stores, cats: cats, asOf: asOf, hasLy: hasLy, lyMode: hasLy ? 'plan' : 'same', areaMode: areaMode };
   }
 
   /** 1枚のシートを組む（値と式・書式）。返す: { name, rows, merges, breaks, printArea, printTitles, head, tail } */
@@ -356,7 +358,7 @@
         no++;
         rowAt(r, T.itemQ); rowAt(r + 1, T.itemA);
         put(r, 1, no); put(r, 2, String(it.jan)); put(r, 3, it.maker || ''); put(r, 4, it.name || ''); put(r, 5, it.spec || '');
-        put(r, 6, typeof it.irisu === 'number' ? it.irisu : null); put(r, 7, typeof it.cost === 'number' ? it.cost : null); put(r, 8, typeof it.price === 'number' ? it.price : null);
+        put(r, 6, typeof it.irisu === 'number' ? it.irisu : null); var pr = S.priceOf(it, ctx.area); put(r, 7, pr.cost); put(r, 8, pr.price); // エリアの値段（PO 12/21）
         fx(r, 9, 'IF(' + A(8, r) + '=0,"",ROUNDDOWN(' + A(8, r) + '*' + ctx.tax + ',0))');
         fx(r, 10, 'IF(' + A(8, r) + '=0,"",1-' + A(7, r) + '/' + A(8, r) + ')');
         put(r, 11, '数量'); put(r + 1, 11, '金額');
@@ -371,12 +373,12 @@
           if (cell.plan !== null) fx(r + 1, COL.L, A(COL.L, r) + '*' + A(8, r));
           for (var i = 0; i <= k; i++) { put(r, COL.M + i, cell.q[i]); put(r + 1, COL.M + i, cell.a[i]); }
         } else {
-          fx(r, COL.L, sum3(COL.L, r)); fx(r + 1, COL.L, A(COL.L, r) + '*' + A(8, r));
+          var aP = S.areaPlanOf(it, ctx.area); fx(r, COL.L, sum3(COL.L, r) + (aP ? '+' + aP : '')); fx(r + 1, COL.L, A(COL.L, r) + '*' + A(8, r)); // エリアの合計の計画も足す（PO 12/21）
           for (var j = 0; j <= k; j++) { fx(r, COL.M + j, sum3b(COL.M + j, r)); fx(r + 1, COL.M + j, sum3b(COL.M + j, r + 1)); }
         }
         fx(r, COL.V, 'SUM(' + A(COL.M, r) + ':' + A(lastDay, r) + ')'); fx(r + 1, COL.V, 'SUM(' + A(COL.M, r + 1) + ':' + A(lastDay, r + 1) + ')');
         rateW(r);
-        fx(r, COL.X, A(COL.L, r) + '-' + A(COL.V, r));
+        if (st && cell.ap) put(r, COL.X, null); else fx(r, COL.X, A(COL.L, r) + '-' + A(COL.V, r)); // 店の計画が無い＝残数は空
         if (lyOn) {
           if (st) { if (cell.lyPlan !== null) { put(r, COL.AA, cell.lyPlan); put(r, COL.AB, cell.lySame); } }
           else { fx(r, COL.AA, sum3b(COL.AA, r)); fx(r, COL.AB, sum3b(COL.AB, r)); }
@@ -396,8 +398,7 @@
         fx(r + 1, c, wrap('SUMIF($K$' + a + ':$K$' + b + ',"金額",' + rg + ')'));
       }
       fx(r, COL.V, 'SUM(' + A(COL.M, r) + ':' + A(lastDay, r) + ')'); fx(r + 1, COL.V, 'SUM(' + A(COL.M, r + 1) + ':' + A(lastDay, r + 1) + ')');
-      rateW(r);
-      fx(r, COL.X, A(COL.L, r) + '-' + A(COL.V, r));
+      if (st && g.areaMode) { put(r, COL.W, null); put(r, COL.X, null); } else { rateW(r); fx(r, COL.X, A(COL.L, r) + '-' + A(COL.V, r)); }
       if (lyOn) {
         [COL.AA, COL.AB].forEach(function (c) { var rg = cn(c) + a + ':' + cn(c) + b; fx(r, c, cnt0(rg, 'SUMIF($K$' + a + ':$K$' + b + ',"数量",' + rg + ')')); });
         lyF(r);
@@ -425,8 +426,7 @@
       });
     });
     fx(r, COL.V, 'SUM(' + A(COL.M, r) + ':' + A(lastDay, r) + ')'); fx(r + 1, COL.V, 'SUM(' + A(COL.M, r + 1) + ':' + A(lastDay, r + 1) + ')');
-    rateW(r);
-    fx(r, COL.X, A(COL.L, r) + '-' + A(COL.V, r));
+    if (st && g.areaMode) { put(r, COL.W, null); put(r, COL.X, null); } else { rateW(r); fx(r, COL.X, A(COL.L, r) + '-' + A(COL.V, r)); }
     if (lyOn) lyF(r);
     if (lySOn) ratioF(r);
     r += 2;
@@ -485,7 +485,7 @@
     if (!g.cats.length) throw new Error(opts.area + 'に、' + plan.name + 'の商品がありません。');
     if (!g.stores.length) throw new Error(opts.area + 'に、' + plan.name + 'を扱う店がありません。');
     var ctx = {
-      year: planBook.year, title: planBook.year + '年　' + plan.dept + '年末「' + plan.name + '」',
+      year: planBook.year, area: opts.area, title: planBook.year + '年　' + plan.dept + '年末「' + plan.name + '」',
       tax: plan.name === 'お飾り' ? '1.1' : '1.08',
       first: g.stores[0].name, last: g.stores[g.stores.length - 1].name,
       sty: Styles(tpl.styles)
