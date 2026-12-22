@@ -203,6 +203,8 @@
         var cell = { blank: blank, plan: dl.length ? dl.reduce(function (t, x) { return t + x[1]; }, 0) : null, q: [], a: [] };
         cell.ap = !blank && cell.plan === null && S.areaPlanOf(it, opts.area) > 0; // エリアの合計の計画だけ（東北の進捗表・PO 12/21）
         colsDays.forEach(function (ds, i) { var g = blank ? null : sumCol(it.jan, code, ds, first); cell.q[i] = g ? g[0] : null; cell.a[i] = g ? g[1] : null; });
+        // 計画も売れた数も無い店は空ける（画面の buildView と同じ）。0 と数えると、ほかの店が納品前でも計に 0 が出て「売れなかった」に見える（PO 12/22）
+        if (!(cell.plan > 0) && !cell.ap && !cell.q.some(function (x) { return !!x; })) { cell.q = cell.q.map(function () { return null; }); cell.a = cell.a.map(function () { return null; }); }
         // 前年（画面と同じ決まり）: 前年の計画と前年の数の両方がある所だけ。前年同日まで＝同じ月日の列（今年の実績がある最後の日まで）の前年の数
         cell.lyPlan = null; cell.lySame = null; cell.lyS = null;
         var lp = !blank && ly[it.jan] && ly[it.jan][code];

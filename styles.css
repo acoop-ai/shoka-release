@@ -92,7 +92,21 @@ table.t th { background: #f1f5f9; position: sticky; top: 0; }
 .tbl table.t tbody tr > :first-child { position: sticky; left: 0; background: #fff; z-index: 1; }
 .tbl table.t thead tr > :first-child { left: 0; z-index: 2; }
 table.t .num, table.t th.num { text-align: right; }
-table.t td.fname { white-space: normal; word-break: break-all; max-width: 380px; color: var(--sub); }
+/* 入っている実績: エリアの数字（押せる印＝枠）と、押すと出る商品の一覧（PO 2026-12-22） */
+.nb { min-width: 48px; height: 32px; padding: 0 10px; border: 1px solid #b9cbe3; border-radius: 8px; background: #fff; color: var(--brand); font: inherit; font-weight: 700; text-align: right; cursor: pointer; }
+.nb:hover { background: var(--brand-weak); }
+.nb[aria-expanded="true"] { background: var(--brand); border-color: var(--brand); color: #fff; }
+.nil { color: var(--sub); padding-right: 11px; }
+.inpop { position: absolute; z-index: 45; width: min(560px, calc(100vw - 16px)); display: flex; flex-direction: column; background: #fff; border: 1px solid var(--brand); border-radius: 10px; box-shadow: 0 10px 30px rgba(15,23,42,.25); overflow: hidden; }
+.inpop[hidden] { display: none; }
+.inpop .inh { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 10px 8px 14px; background: var(--brand-weak); }
+.inpop .tbl { flex: 1 1 auto; min-height: 0; }
+.inpop table.t { width: 100%; font-size: 14px; }
+.inpop table.t td.nm { white-space: normal; width: 100%; }
+.inpop tr.gh th { position: static; background: #f8fafc; color: var(--brand); font-weight: 700; padding-top: 8px; }
+.inpop tr.gh .n { margin-left: 8px; color: var(--sub); font-weight: 400; }
+.inpop .old { display: block; font-size: 12px; color: var(--sub); }
+table.t td.fname { white-space: normal; word-break: break-all; min-width: 220px; max-width: 380px; color: var(--sub); }
 
 /* 表の選び方 */
 .bar { display: flex; flex-wrap: wrap; gap: 8px 22px; align-items: center; margin: 0 0 8px; }
@@ -101,6 +115,7 @@ table.t td.fname { white-space: normal; word-break: break-all; max-width: 380px;
 .seg { display: inline-flex; flex-wrap: wrap; gap: 4px; }
 .seg button { height: 36px; padding: 0 14px; border-radius: 18px; border: 1px solid var(--brand); background: #fff; color: var(--brand); font-size: 14px; font-weight: 600; white-space: nowrap; }
 .seg button[aria-pressed="true"] { background: var(--brand); color: #fff; }
+.seg button:disabled { opacity: .4; cursor: default; }
 .seg button .n { font-size: 11px; font-weight: 400; opacity: .85; margin-left: 4px; }
 select#start { height: 36px; border-radius: 8px; border: 1px solid var(--line); padding: 0 8px; font: inherit; font-size: 14px; }
 
@@ -115,6 +130,8 @@ h3.concl .sub { font-size: 14px; font-weight: 400; color: var(--sub); margin-lef
 /* 出力（主＝この部門をすべて・選んで出力・端に全部門を一括） */
 .outtop { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 6px 0 10px; }
 .outtop .btn[hidden] { display: none; }
+.xlcap .lgd { display: inline-block; margin-left: 16px; font-size: 14px; font-weight: 400; color: var(--sub); }
+#outDept { height: auto; min-height: 40px; padding-top: 6px; padding-bottom: 6px; line-height: 1.35; } /* エリアの名前が入って長い: 狭い画面では2行にして切らない */
 .outtop .msg { font-size: 14px; color: var(--sub); flex: 1 1 200px; }
 .outtop .hlm { display: inline-block; padding: 1px 10px; border-radius: 6px; background: #ffe066; color: #3b2a00; font-size: 14px; }
 .outtop .edge { margin-left: auto; color: var(--sub); border-color: var(--line); font-weight: 500; }

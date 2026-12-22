@@ -7,7 +7,7 @@
 <meta name="referrer" content="no-referrer">
 <title>年末商品の消化率表</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="styles.css?v=0.5.2">
+<link rel="stylesheet" href="styles.css?v=0.5.3">
 </head>
 <body>
 <header class="top" role="banner">
@@ -30,7 +30,7 @@
   <h2>画面</h2>
   <ol id="tree">
     <li><a href="#intake" data-sec="intake"><span>1 実績を入れる</span><span class="cnt" id="cnt-files">0</span></a></li>
-    <li><a href="#view" data-sec="view"><span>2 確かめて出力する</span></a>
+    <li><a href="#view" data-sec="view"><span>2 確かめて出力する</span><span class="cnt" id="cnt-area" hidden></span></a>
       <ol class="sub" id="planTree"></ol>
     </li>
     <li class="po-only" hidden><a href="#admin" data-sec="admin"><span>3 管理</span></a></li>
@@ -56,7 +56,8 @@
         <ul class="batch" id="batch" hidden></ul>
         <details class="allf" id="allFiles">
           <summary id="allSum">入っている実績（0本）</summary>
-          <div class="tbl fit box"><table class="t" id="tFiles"><thead><tr><th>売上の日</th><th>処理日時</th><th class="num">商品</th><th class="num">店</th><th>ファイル</th><th></th></tr></thead><tbody></tbody></table></div>
+          <p class="covnote">エリアの数＝そのエリアの計画の商品のうち、入っている数。押すと商品の一覧が出ます</p>
+          <div class="tbl fit box"><table class="t" id="tFiles"><thead></thead><tbody></tbody></table></div>
         </details>
       </div>
     </div>
@@ -65,9 +66,9 @@
   <section class="screen" id="view" aria-labelledby="h-view">
     <h2 id="h-view"><span class="no">2</span>できあがりを確かめて出力する <span class="lead1">見本の形の Excel（計算は式のまま）</span></h2>
     <div class="bar" id="viewBar" role="group" aria-label="作る本">
+      <div class="tg"><span class="tl">エリア</span><div class="seg" id="areaTabs" role="group" aria-label="エリア"></div></div>
       <div class="tg"><span class="tl">部門</span><div class="seg" id="deptTabs" role="group" aria-label="部門"></div></div>
       <div class="tg"><span class="tl">商品群</span><div class="seg" id="planTabs" role="group" aria-label="商品群"></div></div>
-      <div class="tg"><span class="tl">エリア</span><div class="seg" id="areaTabs" role="group" aria-label="エリア"></div></div>
       <div class="tg"><span class="tl">表の形</span><div class="seg" id="formTabs" role="group" aria-label="表の形（店舗向け＝店ごとのシート・本部向け＝日付が縦の進捗リスト）"></div></div>
       <div class="tg"><label class="tl" for="start">日の列の始まり</label><select id="start"></select></div>
     </div>
@@ -121,6 +122,11 @@
 </div>
 <div class="overlay" id="busy" role="status" aria-live="polite" hidden><div class="busybox" id="busyMsg"></div></div>
 
+<div class="inpop" id="inPop" role="dialog" aria-labelledby="inT" hidden>
+  <div class="inh"><b id="inT"></b><button type="button" class="btn sm" id="inClose">閉じる</button></div>
+  <div class="tbl" id="inBox" tabindex="0" aria-label="入っている商品"><table class="t"><thead><tr><th>JAN</th><th>商品名</th><th class="num">売れた数</th></tr></thead><tbody id="inBody"></tbody></table></div>
+</div>
+
 <div class="guide" id="guide" role="dialog" aria-modal="true" aria-labelledby="g-title" hidden>
   <div class="gbox">
     <div class="ghead"><h2 id="g-title">年末商品の消化率表利用ガイド</h2><button type="button" class="btn sm" id="guideClose">閉じる</button></div>
@@ -133,18 +139,18 @@
   </div>
 </div>
 
-<script src="vendor/zip.js?v=0.5.2"></script>
-<script src="vendor/xlsx.js?v=0.5.2"></script>
-<script src="vendor/formula.js?v=0.5.2"></script>
-<script src="vendor/book.js?v=0.5.2"></script>
-<script src="vendor/view.js?v=0.5.2"></script>
-<script src="engine/sellthrough.js?v=0.5.2"></script>
-<script src="engine/xl_calc.js?v=0.5.2"></script>
-<script src="engine/xl_pack.js?v=0.5.2"></script>
-<script src="engine/form_sample.js?v=0.5.2"></script>
-<script src="engine/form_shan.js?v=0.5.2"></script>
-<script src="engine/shan_tpl.js?v=0.5.2"></script>
-<script src="config.js?v=0.5.2"></script>
-<script src="app.js?v=0.5.2"></script>
+<script src="vendor/zip.js?v=0.5.3"></script>
+<script src="vendor/xlsx.js?v=0.5.3"></script>
+<script src="vendor/formula.js?v=0.5.3"></script>
+<script src="vendor/book.js?v=0.5.3"></script>
+<script src="vendor/view.js?v=0.5.3"></script>
+<script src="engine/sellthrough.js?v=0.5.3"></script>
+<script src="engine/xl_calc.js?v=0.5.3"></script>
+<script src="engine/xl_pack.js?v=0.5.3"></script>
+<script src="engine/form_sample.js?v=0.5.3"></script>
+<script src="engine/form_shan.js?v=0.5.3"></script>
+<script src="engine/shan_tpl.js?v=0.5.3"></script>
+<script src="config.js?v=0.5.3"></script>
+<script src="app.js?v=0.5.3"></script>
 </body>
 </html>
