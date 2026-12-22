@@ -7,7 +7,7 @@
   'use strict';
   var C = window.APP_CONFIG || {};
   var S = window.Shoka, F = window.ShokaFormSample, FS = window.ShokaFormShan, BK = window.BumonBook, V = window.BumonView, X = window.YakuinXlsx;
-  var APP_BUILD = 'shoka-web-0.5.5'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
+  var APP_BUILD = 'shoka-web-0.5.6'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
   var SESSION_KEY = 'shoka-session-v1';
   // 表の形（PO 2026-12-21）: 店舗向け＝見本 3-1/3-2 の形（店ごとのシート）・本部向け＝バイヤーの進捗リストの縦の形。その人のブラウザが覚え、どの商品群も出力も同じ形
   var FORM_KEY = 'shoka-form-v1';
@@ -308,25 +308,34 @@
     var areas = bookAreas(); var byDay = new Map(); // 日 → その日の実績
     recs.forEach(function (r) { if (r.from !== r.to) return; var l = byDay.get(r.from); if (l) l.push(r); else byDay.set(r.from, [r]); });
     var h = '<thead><tr><th class="y"></th><th class="a"></th>' + days.map(function (d) { var w = wd(d); return '<th class="' + (w === 0 ? 'sun' : w === 6 ? 'sat' : '') + '">' + md(d) + '</th>'; }).join('') + '</tr></thead><tbody>';
+    var ends = []; var parts = 0, holes = 0; // たたんだときの1行（どこまで入っているか・足りない日）
     [[y, '今年'], [y - 1, '前年']].forEach(function (yy) {
+      var end = ''; var short = new Set(), hole = new Set();
       areas.forEach(function (a, i) {
+        var got1 = false, gap = [];
         h += '<tr' + (i ? '' : ' class="yr"') + '>' + (i ? '' : '<th class="y" scope="rowgroup" rowspan="' + areas.length + '">' + yy[1] + '</th>') + '<th class="a" scope="row">' + esc(a) + '</th>';
         var items = areaItems(a).filter(function (k) { return hasPlan(k.it, a); });
         days.forEach(function (d) {
           var dd = yy[0] === y ? d : S.lastYear(d); var x = dayIn(byDay.get(dd), i);
+          if (x) { got1 = true; gap.forEach(function (g) { hole.add(g); }); gap = []; if (d > end) end = d; } else if (got1) gap.push(d); // 抜け＝入っている日と日の間の、入っていない日
           var got = x ? new Set(x.items.map(function (k) { return k.it; })) : null;
           var miss = x ? items.filter(function (k) { return !got.has(k.it) && onSale(k.p, d); }) : []; // 計画があって、その日に売っているのに、入っていない商品（あれば黄）
+          if (miss.length) short.add(d);
           var tip = md(dd) + ' ' + a + (x ? '：' + x.items.length + '品が入っている' + (x.n > 1 ? '（' + x.n + '本）' : '') + '。押すと下の一覧のその日へ' + (miss.length ? '\n入っていない計画の商品 ' + miss.length + '品: ' + miss.slice(0, 8).map(function (k) { return k.it.name; }).join('、') + (miss.length > 8 ? ' ほか' : '') : '') : '：まだ入っていない');
           h += '<td class="' + (!x ? 'none' : miss.length ? 'part' : 'have') + (d === today && yy[0] === y ? ' today' : '') + '" title="' + esc(tip) + '">' +
             (x ? '<button type="button" class="cvb" tabindex="-1" data-go="' + esc(x.rec.key) + '" data-a="' + esc(a) + '">' + x.items.length + '</button>' : '') + '</td>'; // 矢印の動きは下の一覧で（Tab で 600 個を通らない）
         });
         h += '</tr>';
       });
+      if (end) ends.push(yy[1] + ' ' + md(end) + ' まで'); parts += short.size; holes += hole.size;
     });
+    $('covSum').innerHTML = '入っている日の表' + (ends.length ? '（' + ends.join('・') + '）' : '') + (holes ? '<span class="tag ng">抜け ' + holes + '日</span>' : '') + (parts ? '<span class="tag part">入っていない商品あり</span>' : '');
     $('cov').innerHTML = h + '</tbody>';
-    var cw = document.querySelector('.covwrap'); cw.scrollLeft = cw.scrollWidth; // 12月の終わりの側を見せる
+    covEnd();
     renderFiles();
   }
+  /** 12月の終わりの側を見せる（たたんでいる間は幅が無いので、開いたときにも） */
+  function covEnd() { var cw = document.querySelector('.covwrap'); cw.scrollLeft = cw.scrollWidth; }
   /** 入っている実績の一覧。たたんでいる間は描かず、開いたときに描く */
   function renderFiles() {
     closeIn();
@@ -885,6 +894,7 @@
     window.addEventListener('drop', function (e) { e.preventDefault(); });
     $('tFiles').addEventListener('click', function (e) { var b = e.target.closest('[data-rm]'); if (b) removeRec(b.getAttribute('data-rm')); });
     $('allFiles').addEventListener('toggle', function () { renderFiles(); if (goNext && $('allFiles').open) goFile(goNext[0], goNext[1]); });
+    $('covDet').addEventListener('toggle', function () { if ($('covDet').open) covEnd(); });
     $('cov').addEventListener('click', function (e) { var b = e.target.closest('[data-go]'); if (b) goFile(b.getAttribute('data-go'), b.getAttribute('data-a')); });
     // エリアの数字: 押すと一覧・もう一度押す／閉じる／Esc／外を押すと閉じる
     document.addEventListener('click', function (e) {
@@ -940,7 +950,7 @@
   /** 画面のその場所へ（たたんである所は開く・左の目次は狭い画面なら引き出す・隠れている部品は、それを持つ段へ）。光らせるのは利用ガイドから飛んだときだけ（左の目次で選んだ所は光らせない・PO 12/15） */
   function jumpTo(id, light) {
     var el = $(id); if (!el) return;
-    if (el.tagName === 'DETAILS') el.open = true;
+    for (var dt = el.closest('details'); dt; dt = dt.parentElement.closest('details')) dt.open = true; // たたんだ箱の中の物も
     if (el.closest('#side')) {
       var s = $('side'); if (getComputedStyle($('menu')).display !== 'none' && !s.classList.contains('open')) { s.classList.add('open'); $('menu').setAttribute('aria-expanded', 'true'); }
       el.scrollIntoView({ block: 'nearest' });
