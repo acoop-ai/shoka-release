@@ -88,6 +88,8 @@ ul.batch li .fn { color: var(--sub); font-size: 12px; word-break: break-all; }
 details.allf { margin-top: 8px; }
 details.allf > summary { cursor: pointer; font-weight: 600; color: var(--brand); min-height: 32px; }
 details.allf .tools { margin-top: 8px; }
+details.cov1 { margin-top: 0; }
+#covSum .tag { margin-left: 8px; } #covSum .tag.part { background: var(--warn-bg); color: var(--warn); }
 .tbl { overflow: auto; max-width: 100%; }
 .tbl.fit { width: fit-content; }
 /* 行が増える一覧（入っている実績・記録）は、枠の中で縦に送る＝見出しの行が枠の上に残る（ページを送ると流れていた・ui_check 8・0.4.7） */

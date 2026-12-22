@@ -7,7 +7,7 @@
 <meta name="referrer" content="no-referrer">
 <title>年末商品の消化率表</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="styles.css?v=0.5.5">
+<link rel="stylesheet" href="styles.css?v=0.5.6">
 </head>
 <body>
 <header class="top" role="banner">
@@ -50,8 +50,11 @@
         <span class="small">1日分ずつ取った物を入れます</span>
       </div>
       <div class="instat">
-        <div class="covwrap" aria-label="入っている日"><table class="cov" id="cov"></table></div>
-        <p class="covnote">数＝その日に入っている計画の商品（下の一覧と同じ数）。押すと下の一覧のその日へ。黄＝計画のある商品に、まだ入っていない物がある（重ねると名前が出ます）。空き＝まだ入っていない日（表では「未」）</p>
+        <details class="allf cov1" id="covDet">
+          <summary><span id="covSum">入っている日の表</span></summary>
+          <div class="covwrap" aria-label="入っている日"><table class="cov" id="cov"></table></div>
+          <p class="covnote">数＝その日に入っている計画の商品（下の一覧と同じ数）。押すと下の一覧のその日へ。黄＝計画のある商品に、まだ入っていない物がある（重ねると名前が出ます）。空き＝まだ入っていない日（表では「未」）</p>
+        </details>
         <p class="sumline" id="intakeMsg" aria-live="polite"></p>
         <ul class="batch" id="batch" hidden></ul>
         <details class="allf" id="allFiles">
@@ -139,18 +142,18 @@
   </div>
 </div>
 
-<script src="vendor/zip.js?v=0.5.5"></script>
-<script src="vendor/xlsx.js?v=0.5.5"></script>
-<script src="vendor/formula.js?v=0.5.5"></script>
-<script src="vendor/book.js?v=0.5.5"></script>
-<script src="vendor/view.js?v=0.5.5"></script>
-<script src="engine/sellthrough.js?v=0.5.5"></script>
-<script src="engine/xl_calc.js?v=0.5.5"></script>
-<script src="engine/xl_pack.js?v=0.5.5"></script>
-<script src="engine/form_sample.js?v=0.5.5"></script>
-<script src="engine/form_shan.js?v=0.5.5"></script>
-<script src="engine/shan_tpl.js?v=0.5.5"></script>
-<script src="config.js?v=0.5.5"></script>
-<script src="app.js?v=0.5.5"></script>
+<script src="vendor/zip.js?v=0.5.6"></script>
+<script src="vendor/xlsx.js?v=0.5.6"></script>
+<script src="vendor/formula.js?v=0.5.6"></script>
+<script src="vendor/book.js?v=0.5.6"></script>
+<script src="vendor/view.js?v=0.5.6"></script>
+<script src="engine/sellthrough.js?v=0.5.6"></script>
+<script src="engine/xl_calc.js?v=0.5.6"></script>
+<script src="engine/xl_pack.js?v=0.5.6"></script>
+<script src="engine/form_sample.js?v=0.5.6"></script>
+<script src="engine/form_shan.js?v=0.5.6"></script>
+<script src="engine/shan_tpl.js?v=0.5.6"></script>
+<script src="config.js?v=0.5.6"></script>
+<script src="app.js?v=0.5.6"></script>
 </body>
 </html>
