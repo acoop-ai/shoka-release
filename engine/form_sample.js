@@ -132,6 +132,14 @@
     return String(status || '').split(/[；／]/).map(function (x) { return x.trim(); })
       .filter(function (x) { return x && !/塗り|要確認|数量確定（ファイル名）|数量決定（シート名|数が文字で入力|店の見出し|入数が計画/.test(x); }).join('　');
   }
+  /** 店舗間移動の注記（その店の分・移動日の順）: 「移動 12/22 吉井へ10・12/23 大胡から5（元の計画 30）」。移動が無ければ '' */
+  function moveNote(it, code, nameOf) {
+    var ms = (it.moves || []).filter(function (m) { return String(m.from) === String(code) || String(m.to) === String(code); });
+    if (!ms.length) return '';
+    return '移動 ' + ms.slice().sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }).map(function (m) {
+      var out = String(m.from) === String(code); return md(m.date) + ' ' + nameOf(out ? m.to : m.from) + (out ? 'へ' : 'から') + m.qty;
+    }).join('・') + '（元の計画 ' + S.planBefore(it, code) + '）';
+  }
   function colIndex(s) { var n = 0; for (var i = 0; i < s.length; i++) n = n * 26 + (s.charCodeAt(i) - 64); return n; }
 
   var LEFT_LABEL = '送り込みの残り'; // 計の「残数」のすぐ下（本部向けの部品も同じ名前）
@@ -200,8 +208,8 @@
       items.forEach(function (it) {
         var blank = !!(it.blank && it.blank[code]);
         var dl = (it.deliv && it.deliv[code]) || [];
-        var first = null; dl.forEach(function (x) { if (x[0] && (!first || x[0] < first)) first = x[0]; });
-        var cell = { blank: blank, plan: dl.length ? dl.reduce(function (t, x) { return t + x[1]; }, 0) : null, q: [], a: [] };
+        var first = S.cellFrom(ledger, it, code, opts.area, v.begin); // 画面の buildView と同じ決まり
+        var cell = { blank: blank, plan: dl.length ? dl.reduce(function (t, x) { return t + x[1]; }, 0) : null, q: [], a: [], moved: dl.some(function (x) { return !!x[2]; }) };
         cell.ap = !blank && cell.plan === null && S.areaPlanOf(it, opts.area) > 0; // エリアの合計の計画だけ（東北の進捗表・PO 12/21）
         colsDays.forEach(function (ds, i) { var g = blank ? null : sumCol(it.jan, code, ds, first); cell.q[i] = g ? g[0] : null; cell.a[i] = g ? g[1] : null; });
         // 計画も売れた数も無い店は空ける（画面の buildView と同じ）。0 と数えると、ほかの店が納品前でも計に 0 が出て「売れなかった」に見える（PO 12/22）
@@ -358,6 +366,7 @@
       if (lyOn) { put(r, COL.Y, '消化率'); put(r, COL.Z, '差(pt)'); put(r, COL.AA, '計画'); put(r, COL.AB, '売れた数'); }
       if (lySOn) { put(r, COL.Y, '売れた数'); put(r, COL.Z, '前年比'); }
     }
+    var itemRows = {}; // JAN → 数量の行（画面が、店舗間移動の矢印を出す升を引く）
     var r = 7; var no = 0; var subRows = []; var leftRows = []; var pageStart = 7;
     g.cats.forEach(function (cat, ci) {
       var top;
@@ -382,7 +391,8 @@
         fx(r, 10, 'IF(' + A(8, r) + '=0,"",1-' + A(7, r) + '/' + A(8, r) + ')');
         put(r, 11, '数量'); put(r + 1, 11, '金額');
         setHt(r, Math.max(fit(r, 3, it.maker), fit(r, 4, it.name), fit(r, 5, it.spec)));
-        var note = noteOf(it.status);
+        itemRows[it.jan] = r;
+        var note = [noteOf(it.status), st ? moveNote(it, st.code, ctx.storeName) : ''].filter(Boolean).join('　');
         if (note) { put(r + 1, 4, note); setHt(r + 1, fit(r + 1, 4, note)); } // 長い注記も改行して全部見せる（止めた列の中ははみ出して見えないため）
         if (it.olds && it.olds.length) { var oj = '旧 ' + it.olds.join('・'); put(r + 1, 2, oj); setHt(r + 1, fit(r + 1, 2, oj)); } // 同じ商品の旧JAN（数に合算）を JAN の下に（PO 12/21）
         var cell = st ? st.cells.get(it.jan) : null;
@@ -490,12 +500,22 @@
     var view = '<sheetViews><sheetView' + (ctx.selected ? ' tabSelected="1"' : '') + ' zoomScale="70" zoomScaleNormal="70" workbookViewId="0">' +
       '<pane xSplit="11" ySplit="6" topLeftCell="L7" activePane="bottomRight" state="frozen"/><selection pane="topRight"/><selection pane="bottomLeft"/><selection pane="bottomRight" activeCell="L7" sqref="L7"/></sheetView></sheetViews>';
     return {
-      name: name, rows: rows, merges: merges, breaks: breaks,
+      name: name, rows: rows, merges: merges, breaks: breaks, itemRows: itemRows,
       printArea: P.qname(name) + '!$A$1:$' + cn(lastUse) + '$' + listEnd, printTitles: P.qname(name) + '!$1:$6', // 消化率・残数・前年も紙に入れる
       fit: fitCells, tall: tallRows, fmt: fmtCells, colMap: lyOn ? rangeOf(COL.Y, COL.AB).map(function (c) { return [c, srcCol(c)]; }) : lySOn ? [[COL.Y, srcCol(COL.Y)], [COL.Z, srcCol(COL.Z)]] : [],
       hlNew: hlNew, hlFill: hlFill, hlArea: kind === 'store', center: centerCells, lyCells: lyCells,
       head: { sheetPr: t.sheetPr, view: view, sheetFormatPr: t.sheetFormatPr, cols: colXml },
       tail: { phoneticPr: t.phoneticPr, printOptions: t.printOptions, pageMargins: t.pageMargins, pageSetup: t.pageSetup }
+    };
+  }
+
+  /** 画面が升を引く口（店舗間移動の矢印・表の商品を押して選ぶ）。シートは 0＝エリア計・1〜＝店
+   *   find(店, JAN, 日) → { sheet, r, c }（無ければ null）／hit(シート, 行) → { jan, code }（商品の行でなければ null・エリア計は code が空） */
+  function atOf(sheets, g) {
+    var colOf = {}; g.mDays.forEach(function (d) { colOf[d] = 13; }); g.spans.forEach(function (ds, i) { ds.forEach(function (d) { colOf[d] = 14 + i; }); }); // M＝まとめ・N〜＝日の列
+    return {
+      find: function (code, jan, date) { var i = g.stores.findIndex(function (s) { return String(s.code) === String(code); }); var r = i < 0 ? 0 : sheets[i + 1].itemRows[jan]; return r && colOf[date] ? { sheet: i + 1, r: r, c: colOf[date] } : null; },
+      hit: function (sheet, r) { var m = sheets[sheet] ? sheets[sheet].itemRows : {}; var j = Object.keys(m).find(function (x) { return m[x] === r || m[x] + 1 === r; }); return j ? { jan: j, code: sheet ? String(g.stores[sheet - 1].code) : '' } : null; }
     };
   }
 
@@ -512,6 +532,7 @@
       year: planBook.year, area: opts.area, title: planBook.year + '年　' + plan.dept + '年末「' + plan.name + '」',
       tax: plan.name === 'お飾り' ? '1.1' : '1.08',
       first: g.stores[0].name, last: g.stores[g.stores.length - 1].name,
+      storeName: function (code) { var s = planBook.stores.find(function (x) { return String(x.code) === String(code); }); return s ? s.short : String(code); },
       sty: Styles(tpl.styles)
     };
     var w5 = tpl.area.rows.get(5); var s5 = w5 && w5.cells.get(23); // 見本のエリア計の消化率の列の塗り（無ければ同じ薄い緑）
@@ -535,7 +556,7 @@
     sheets.forEach(function (s, i) { names.push({ name: '_xlnm.Print_Area', sheet: i, ref: s.printArea }); names.push({ name: '_xlnm.Print_Titles', sheet: i, ref: s.printTitles }); });
     var bytes = await P.pack({ sheets: out, styles: ctx.sty.xml(), theme: tpl.theme, sst: sst, names: names, active: 0 }, { when: opts.when });
     var upto = g.asOf ? ' ' + Number(g.asOf.slice(5, 7)) + '月' + Number(g.asOf.slice(8, 10)) + '日まで' : '';
-    return { bytes: bytes, fileName: '消化率表 ' + S.bookLabel(opts.area, plan) + upto + '.xlsx', sheets: sheets.map(function (s) { return s.name; }), formulas: nf, asOf: g.asOf, days: g.days, spans: g.spans, mDays: g.mDays,
+    return { bytes: bytes, fileName: '消化率表 ' + S.bookLabel(opts.area, plan) + upto + '.xlsx', sheets: sheets.map(function (s) { return s.name; }), formulas: nf, asOf: g.asOf, days: g.days, spans: g.spans, mDays: g.mDays, at: atOf(sheets, g),
       trace: sheets.map(function (s) { return { name: s.name, k: g.k, rows: Array.from(s.rows.entries()).map(function (x) { return [x[0], x[1].tpl]; }), fit: s.fit, tall: s.tall, fmt: s.fmt, colMap: s.colMap, hlNew: s.hlNew, hlFill: s.hlFill, hlArea: s.hlArea, center: s.center, lyCells: s.lyCells }; }), lyMode: g.lyMode };
   }
 

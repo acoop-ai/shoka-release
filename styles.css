@@ -160,6 +160,60 @@ label.ck input { width: 18px; height: 18px; }
 .pickfoot { display: flex; gap: 10px; margin-top: 10px; flex-wrap: wrap; }
 .empty { color: var(--sub); padding: 16px; margin: 0; }
 
+/* 店舗間移動（0.6.0）: 持ち出し＝橙・上へ抜ける矢印／持ち込み＝青・下へ入る矢印。色だけにせず字も添える */
+:root { --mvo: #c2410c; --mvo-bg: #fff1e6; --mvi: #1d4ed8; --mvi-bg: #e8efff; }
+.mvline { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 4px 0 8px; }
+.mvline .small, .mvbox .small { font-size: 13px; color: var(--sub); margin: 0; }
+.mvopen .n { margin-left: 8px; font-size: 12px; background: var(--brand-weak); border-radius: 10px; padding: 1px 8px; }
+.mvopen .n[hidden], .mvline [hidden] { display: none; }
+.mvk { display: inline-block; font-weight: 700; font-size: 13px; padding: 1px 8px; border-radius: 6px; white-space: nowrap; }
+.mvk.out { color: var(--mvo); background: var(--mvo-bg); } .mvk.in { color: var(--mvi); background: var(--mvi-bg); }
+.mvbox { border: 1px solid var(--brand); border-radius: 10px; padding: 12px 14px; margin: 0 0 12px; background: #fbfdff; }
+.mvbox[hidden] { display: none; }
+.mvform { display: flex; flex-wrap: wrap; align-items: stretch; gap: 10px 14px; }
+.mvf { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.mvf .tl { font-size: 13px; color: var(--sub); font-weight: 600; padding: 0; } .mvf .mvk { align-self: flex-start; }
+.mvbox select, .mvbox input { height: 40px; font: inherit; border: 1px solid #94a3b8; border-radius: 8px; padding: 0 8px; background: #fff; color: var(--ink); max-width: 100%; }
+.mvbox select:disabled { background: #f1f5f9; color: #64748b; }
+.mvbox input:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.mvf.it { flex: 1 1 320px; max-width: 460px; padding-top: 9px; }
+.mvcard { position: relative; flex: 0 1 270px; min-width: 230px; border: 1px solid var(--line); border-radius: 10px; padding: 8px 40px 8px 10px; background: #fff; }
+.mvcard.out { border-left: 5px solid var(--mvo); } .mvcard.in { border-left: 5px solid var(--mvi); }
+.mvcard .mvn { margin: 6px 0 0; font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; } .mvcard .sep { margin-left: 12px; }
+.mvcard > .mva { position: absolute; right: 10px; top: 50%; width: 21px; height: 28px; margin-top: -14px; opacity: .25; }
+.mvmid { display: grid; grid-template-columns: auto auto; gap: 4px 10px; padding-top: 9px; align-content: start; }
+.mvmid .q { display: flex; align-items: center; gap: 6px; font-size: 14px; white-space: nowrap; } .mvmid #mvQty { width: 84px; text-align: right; font-size: 17px; font-weight: 700; }
+.mvroad { grid-column: 1 / -1; position: relative; height: 10px; margin-top: 4px; overflow: hidden; } .mvroad::before { content: ""; position: absolute; left: 0; right: 0; top: 4px; border-top: 2px dashed #cbd5e1; }
+.mvroad i { position: absolute; left: 0; top: 0; width: 100%; height: 10px; opacity: 0; transform: translateX(-12px); } .mvroad i::before { content: ""; position: absolute; left: 0; top: 0; width: 10px; height: 10px; border-radius: 3px; background: var(--brand); }
+.mvgo { display: flex; align-items: center; gap: 8px; }
+.mvwarn, .mvmsg { margin: 8px 0 0; font-size: 14px; } .mvwarn { color: var(--warn); font-weight: 600; } .mvwarn.ng, .mvmsg.ng { color: var(--ng); font-weight: 600; } .mvwarn:empty, .mvmsg:empty { display: none; }
+.mvbox .tbl.box { margin-top: 10px; max-height: 300px; } .mvallp { margin: 8px 0 0; } .mvallp[hidden] { display: none; }
+#tMoves .tag { margin-left: 8px; } #tMoves .old { display: block; font-size: 12px; color: var(--sub); } #tMoves td.act { white-space: nowrap; }
+#mvNone { margin-top: 8px; }
+/* 矢印（表の升・入力の箱・飛ぶ札で同じ形）。持ち込みは下向き */
+.mva { fill: var(--mvo); } .in .mva { fill: var(--mvi); }
+@keyframes mvout { 0% { transform: translateY(85%); opacity: 0; } 25% { opacity: 1; } 60% { transform: translateY(0); opacity: 1; } 85%, 100% { transform: translateY(-100%); opacity: 0; } }
+@keyframes mvin { 0% { transform: translateY(-100%) rotate(180deg); opacity: 0; } 25% { opacity: 1; } 60%, 85% { transform: translateY(0) rotate(180deg); opacity: 1; } 100% { transform: translateY(20%) rotate(180deg); opacity: 0; } }
+@keyframes mvroad { from { transform: translateX(-12px); opacity: 1; } to { transform: translateX(100%); opacity: 1; } }
+.in .mva { transform: rotate(180deg); }
+.mvbox.ready .mvcard > .mva { opacity: 1; } .mvbox.ready .out > .mva { animation: mvout 2.4s ease-in-out infinite; } .mvbox.ready .in > .mva { animation: mvin 2.4s ease-in-out infinite; }
+.mvbox.ready .mvroad i { animation: mvroad 2.4s ease-in-out infinite; } .mvbox.going .mvroad i { animation-duration: .8s; }
+table.xl td.mvc { position: relative; z-index: 1; } table.xl td.mv-out { box-shadow: inset 0 0 0 2px var(--mvo); } table.xl td.mv-in { box-shadow: inset 0 0 0 2px var(--mvi); } table.xl td.mv-out.mv-in { box-shadow: inset 2px 0 0 0 var(--mvo), inset -2px 0 0 0 var(--mvi); }
+.mvm { position: absolute; inset: 0; padding: 0; border: 0; background: transparent; overflow: hidden; } .mvm.out { background: rgba(194,65,12,.10); } .mvm.in { background: rgba(29,78,216,.10); }
+.mvm:hover, .mvm:focus-visible { background: rgba(245,158,11,.28); } table.xl .mvm:focus-visible { outline: 3px solid var(--focus); outline-offset: -3px; }
+.mvm .mva { position: absolute; left: 3px; top: 10%; height: 80%; max-height: 24px; width: auto; }
+td.mv-out.mv-in .mvm.out { right: 50%; } td.mv-out.mv-in .mvm.in { left: 50%; } td.mv-out.mv-in .mvm.in .mva { left: auto; right: 3px; }
+.mvm.out .mva { animation: mvout 2.4s ease-in-out infinite; } .mvm.in .mva { animation: mvin 2.4s ease-in-out infinite; }
+@keyframes mvland { 0%, 40%, 80% { outline-color: var(--focus); } 20%, 60%, 100% { outline-color: transparent; } }
+table.xl td.mvland { outline: 5px solid var(--focus); outline-offset: 0; z-index: 2; animation: mvland 2.4s ease-in-out; }
+.mvtip { position: fixed; z-index: 46; background: #fff; border: 1px solid var(--brand); border-radius: 10px; box-shadow: 0 10px 30px rgba(15,23,42,.25); padding: 8px 10px; font-size: 14px; max-width: calc(100vw - 16px); } .mvtip[hidden] { display: none; }
+.mvtip .r { display: flex; align-items: center; gap: 10px; white-space: nowrap; } .mvtip .r + .r { margin-top: 6px; }
+.mvfly { position: fixed; left: 0; top: 0; z-index: 70; display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 10px; border-radius: 15px; font-size: 14px; font-weight: 700; color: #fff; background: var(--mvo); pointer-events: none; box-shadow: 0 4px 12px rgba(15,23,42,.35); will-change: transform; } .mvfly.in { background: var(--mvi); } .mvfly .mva { width: 11px; height: 15px; fill: #fff; }
+p.xlcap .mvl .mvk { margin-right: 6px; font-size: 12px; }
+@media (prefers-reduced-motion: reduce) { .mva, .mvroad i, table.xl td.mvland { animation: none !important; } .mvm .mva, .mvbox.ready .mva { opacity: 1; } }
+@media (min-width: 901px) and (max-width: 1500px) { .mvform { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto; } .mvf.it { grid-column: 1 / -1; max-width: 560px; padding-top: 0; } .mvcard { min-width: 0; } .mvcard select { width: 100%; } .mvgo { flex-direction: column; justify-content: center; } }
+@media (max-width: 900px) { .mvcard, .mvf.it { flex: 1 1 100%; max-width: none; } .mvline .small { flex-basis: 100%; } .mvtip .r { white-space: normal; flex-wrap: wrap; } }
+
 /* Excel の表（役員資料・部門損益と同じ描き方・書式はシートから） */
 p.xlcap { margin: 4px 0 6px; font-size: 16px; font-weight: 700; }
 p.xlcap[hidden] { display: none; }
@@ -228,6 +282,7 @@ dl.g-dl { margin: 6px 0; } dl.g-dl dt { font-weight: 700; margin-top: 10px; } dl
 .g-ct { font-size: 13px; fill: #1f2937; } .g-ct12 { font-size: 12px; font-weight: 700; fill: #1f2937; } .g-ct14 { font-size: 14px; font-weight: 700; fill: #1f2937; } .g-white { fill: #fff; }
 .g-xs { font-size: 11px; text-anchor: middle; fill: #475569; } .g-xs2 { font-size: 12px; fill: #1f2937; } .g-xs3 { font-size: 11px; fill: #1f2937; } .g-xsb { font-size: 11px; font-weight: 700; text-anchor: middle; fill: #1f2937; }
 .g-grid { stroke: #dde4ec; stroke-width: 1; fill: none; } .g-arrow { stroke: var(--brand); stroke-width: 2.5; fill: none; } .g-ah { fill: var(--brand); stroke: none; }
+.g-mvo { fill: #c2410c; } .g-mvi { fill: #1d4ed8; } .g-mvob { fill: #fff1e6; stroke: #c2410c; stroke-width: 1.5; } .g-mvib { fill: #e8efff; stroke: #1d4ed8; stroke-width: 1.5; }
 .g-dash { stroke: #b42318; stroke-width: 2; stroke-dasharray: 6 4; fill: none; }
 .g-hd { fill: #eef3f9; stroke: #c3cfdd; stroke-width: 1; } .g-sheet { fill: #fff; stroke: #b8c6d6; stroke-width: 1.5; }
 .g-dot { fill: #b42318; } .g-dotn { font-size: 13px; font-weight: 700; text-anchor: middle; fill: #fff; }

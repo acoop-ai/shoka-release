@@ -7,7 +7,7 @@
 <meta name="referrer" content="no-referrer">
 <title>年末商品の消化率表</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="styles.css?v=0.5.6">
+<link rel="stylesheet" href="styles.css?v=0.6.0">
 </head>
 <body>
 <header class="top" role="banner">
@@ -31,6 +31,7 @@
   <ol id="tree">
     <li><a href="#intake" data-sec="intake"><span>1 実績を入れる</span><span class="cnt" id="cnt-files">0</span></a></li>
     <li><a href="#view" data-sec="view"><span>2 確かめて出力する</span><span class="cnt" id="cnt-area" hidden></span></a>
+      <ol class="sub mvsub"><li><a href="#mvOpen" id="mvNav"><span>⇄ 店舗間移動</span><span class="cnt" id="cnt-mv">0</span></a></li></ol>
       <ol class="sub" id="planTree"></ol>
     </li>
     <li class="po-only" hidden><a href="#admin" data-sec="admin"><span>3 管理</span></a></li>
@@ -89,6 +90,21 @@
       <div class="tbl fit"><table class="t pick" id="tPick"></table></div>
       <div class="pickfoot"><button type="button" class="btn main" id="outPicked" disabled>選んだ本を出力</button><button type="button" class="btn" id="pickClose">閉じる</button></div>
     </div>
+    <div class="mvline"><button type="button" class="btn mvopen" id="mvOpen" aria-expanded="false" aria-controls="mvBox"><span aria-hidden="true">⇄</span> 店舗間移動<span class="n" id="mvCnt" hidden></span></button><span class="small">店から店へ動かした数を入れると、2つの店の計画（送り込みの数）が変わります</span><span class="small" id="mvWhy" hidden>この商品群はエリアの合計だけの計画なので、使えません</span><button type="button" class="btn sm del" id="mvBad" hidden></button></div>
+    <div class="mvbox" id="mvBox" role="group" aria-label="店舗間移動を入れる" hidden>
+      <div class="mvform">
+        <label class="mvf it"><span class="tl">商品</span><select id="mvItem"></select></label>
+        <div class="mvcard out"><label class="mvf"><span class="mvk out">持ち出す店</span><select id="mvFrom"></select></label><p class="mvn" id="mvFromN"></p><svg class="mva" viewBox="0 0 12 16" aria-hidden="true"><path d="M6 .8 11.2 7H8v8.2H4V7H.8z"/></svg></div>
+        <div class="mvmid"><label class="mvf"><span class="tl">移動日</span><input type="date" id="mvDate"></label><label class="mvf"><span class="tl">数<span id="mvCase"></span></span><span class="q"><input type="text" id="mvQty" inputmode="numeric" maxlength="5" autocomplete="off"><span>個</span></span></label><span class="mvroad" aria-hidden="true"><i></i></span></div>
+        <div class="mvcard in"><label class="mvf"><span class="mvk in">持ち込む店</span><select id="mvTo"></select></label><p class="mvn" id="mvToN"></p><svg class="mva" viewBox="0 0 12 16" aria-hidden="true"><path d="M6 .8 11.2 7H8v8.2H4V7H.8z"/></svg></div>
+        <div class="mvgo"><button type="button" class="btn main" id="mvAdd">移動する</button><button type="button" class="btn sm" id="mvClose">閉じる</button></div>
+      </div>
+      <p class="mvwarn" id="mvWarn" aria-live="polite"></p>
+      <p class="mvmsg" id="mvMsg" aria-live="polite"></p>
+      <p class="small" id="mvNone">この商品群の移動はまだありません</p>
+      <div class="tbl fit box" id="mvList" hidden><table class="t" id="tMoves"></table></div>
+      <p class="mvallp" id="mvAllBox" hidden><button type="button" class="btn sm" id="mvAll" aria-pressed="false"></button></p>
+    </div>
     <p class="xlcap" id="xlCap" hidden></p>
     <div class="xlbar" id="xlBar" hidden>
       <div class="tg"><span class="tl" aria-hidden="true">シート</span><div class="sheets" id="sheetTabs" role="group" aria-label="シート"></div></div>
@@ -130,6 +146,8 @@
   <div class="tbl" id="inBox" tabindex="0" aria-label="入っている商品"><table class="t"><thead><tr><th>JAN</th><th>商品名</th><th class="num">売れた数</th></tr></thead><tbody id="inBody"></tbody></table></div>
 </div>
 
+<div class="mvtip" id="mvTip" role="group" aria-label="店舗間移動の相手" hidden></div>
+
 <div class="guide" id="guide" role="dialog" aria-modal="true" aria-labelledby="g-title" hidden>
   <div class="gbox">
     <div class="ghead"><h2 id="g-title">年末商品の消化率表利用ガイド</h2><button type="button" class="btn sm" id="guideClose">閉じる</button></div>
@@ -142,18 +160,18 @@
   </div>
 </div>
 
-<script src="vendor/zip.js?v=0.5.6"></script>
-<script src="vendor/xlsx.js?v=0.5.6"></script>
-<script src="vendor/formula.js?v=0.5.6"></script>
-<script src="vendor/book.js?v=0.5.6"></script>
-<script src="vendor/view.js?v=0.5.6"></script>
-<script src="engine/sellthrough.js?v=0.5.6"></script>
-<script src="engine/xl_calc.js?v=0.5.6"></script>
-<script src="engine/xl_pack.js?v=0.5.6"></script>
-<script src="engine/form_sample.js?v=0.5.6"></script>
-<script src="engine/form_shan.js?v=0.5.6"></script>
-<script src="engine/shan_tpl.js?v=0.5.6"></script>
-<script src="config.js?v=0.5.6"></script>
-<script src="app.js?v=0.5.6"></script>
+<script src="vendor/zip.js?v=0.6.0"></script>
+<script src="vendor/xlsx.js?v=0.6.0"></script>
+<script src="vendor/formula.js?v=0.6.0"></script>
+<script src="vendor/book.js?v=0.6.0"></script>
+<script src="vendor/view.js?v=0.6.0"></script>
+<script src="engine/sellthrough.js?v=0.6.0"></script>
+<script src="engine/xl_calc.js?v=0.6.0"></script>
+<script src="engine/xl_pack.js?v=0.6.0"></script>
+<script src="engine/form_sample.js?v=0.6.0"></script>
+<script src="engine/form_shan.js?v=0.6.0"></script>
+<script src="engine/shan_tpl.js?v=0.6.0"></script>
+<script src="config.js?v=0.6.0"></script>
+<script src="app.js?v=0.6.0"></script>
 </body>
 </html>
