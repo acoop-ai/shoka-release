@@ -134,6 +134,7 @@
   }
   function colIndex(s) { var n = 0; for (var i = 0; i < s.length; i++) n = n * 26 + (s.charCodeAt(i) - 64); return n; }
 
+  var LEFT_LABEL = '送り込みの残り'; // 計の「残数」のすぐ下（本部向けの部品も同じ名前）
   var HL_COLS = { 23: 1, 24: 1 }; // ひな形の 消化率（W）・残数（X）の列。前年の消化率と差もこの列の書式を写す
   var HL_FILL = '<fill><patternFill patternType="solid"><fgColor rgb="FFE2EFDA"/><bgColor indexed="64"/></patternFill></fill>';
   /** 作る列 g（日の列が k 本）→ ひな形の列（見本は日が 8 本） */
@@ -332,6 +333,15 @@
       return any ? s : null;
     }
 
+    /** 計の「残数」のすぐ下（計の金額の行）に「送り込みの残り」（PO 2026-12-22）: 店ごと・商品ごとに、計画より売れていない分だけの和。
+     *  残数の計は、計画を超えて売れた店の分と差し引きになり、残っている数が見えないため。q＝計の数量の行・f＝式 */
+    function leftAt(q, f) {
+      put(q + 1, COL.W, LEFT_LABEL); setHt(q + 1, fit(q + 1, COL.W, LEFT_LABEL));
+      fx(q + 1, COL.X, f); cellOf(q + 1, COL.X).s = cellOf(q, COL.X).s; // 書式は残数の升と同じ（金額の行の升は、ひな形で小数2桁の所がある）
+    }
+    /** 店ごとの計画がある商品が、そのカテゴリにあるか（エリアの合計だけの計画の本＝東北で、店のシートに出すかを決める） */
+    function hasStorePlan(cat) { return !g.areaMode || cat.items.some(function (it) { return g.stores.some(function (s) { var x = s.cells.get(it.jan); return !!x && x.plan > 0; }); }); }
+
     // 頭（1〜6行）
     rowAt(1, T.title1); put(1, 2, ctx.title + (kind === 'area' ? '出荷計' : '出荷計画書')); merges.push('B1:I2');
     rowAt(2, T.title2); rowAt(3, T.gap3);
@@ -348,7 +358,7 @@
       if (lyOn) { put(r, COL.Y, '消化率'); put(r, COL.Z, '差(pt)'); put(r, COL.AA, '計画'); put(r, COL.AB, '売れた数'); }
       if (lySOn) { put(r, COL.Y, '売れた数'); put(r, COL.Z, '前年比'); }
     }
-    var r = 7; var no = 0; var subRows = []; var pageStart = 7;
+    var r = 7; var no = 0; var subRows = []; var leftRows = []; var pageStart = 7;
     g.cats.forEach(function (cat, ci) {
       var top;
       if (ci === 0) {
@@ -408,6 +418,10 @@
       }
       fx(r, COL.V, 'SUM(' + A(COL.M, r) + ':' + A(lastDay, r) + ')'); fx(r + 1, COL.V, 'SUM(' + A(COL.M, r + 1) + ':' + A(lastDay, r + 1) + ')');
       if (st && g.areaMode) { put(r, COL.W, null); put(r, COL.X, null); } else { rateW(r); fx(r, COL.X, A(COL.L, r) + '-' + A(COL.V, r)); }
+      // 送り込みの残り: 店のシート＝残数がプラスの商品の和・エリア計＝店のシートの足し上げ＋エリアの合計だけの計画の商品（エリアで 計画 − 売れた数・マイナスは 0）
+      var lf = hasStorePlan(cat) ? [st ? 'SUMIF(' + A(COL.X, a) + ':' + A(COL.X, b) + ',">0")' : sum3(COL.X, r + 1)] : [];
+      if (!st) cat.items.forEach(function (it, i) { if (S.areaPlanOf(it, ctx.area) > 0) { var q = a + 2 * i; lf.push('MAX(0,' + A(COL.X, q) + '-' + sum3(COL.X, q) + ')'); } });
+      if (lf.length) { leftAt(r, lf.join('+')); leftRows.push(r + 1); }
       if (lyOn) {
         [COL.AA, COL.AB].forEach(function (c) { var rg = cn(c) + a + ':' + cn(c) + b; fx(r, c, cnt0(rg, 'SUMIF($K$' + a + ':$K$' + b + ',"数量",' + rg + ')')); });
         lyF(r);
@@ -436,6 +450,7 @@
     });
     fx(r, COL.V, 'SUM(' + A(COL.M, r) + ':' + A(lastDay, r) + ')'); fx(r + 1, COL.V, 'SUM(' + A(COL.M, r + 1) + ':' + A(lastDay, r + 1) + ')');
     if (st && g.areaMode) { put(r, COL.W, null); put(r, COL.X, null); } else { rateW(r); fx(r, COL.X, A(COL.L, r) + '-' + A(COL.V, r)); }
+    if (leftRows.length) leftAt(r, 'SUM(' + leftRows.map(function (x) { return A(COL.X, x); }).join(',') + ')');
     if (lyOn) lyF(r);
     if (lySOn) ratioF(r);
     r += 2;
@@ -524,6 +539,6 @@
       trace: sheets.map(function (s) { return { name: s.name, k: g.k, rows: Array.from(s.rows.entries()).map(function (x) { return [x[0], x[1].tpl]; }), fit: s.fit, tall: s.tall, fmt: s.fmt, colMap: s.colMap, hlNew: s.hlNew, hlFill: s.hlFill, hlArea: s.hlArea, center: s.center, lyCells: s.lyCells }; }), lyMode: g.lyMode };
   }
 
-  var api = { build: build, loadTemplate: loadTemplate, gather: gather, tplCol: tplCol };
+  var api = { build: build, loadTemplate: loadTemplate, gather: gather, tplCol: tplCol, LEFT_LABEL: LEFT_LABEL };
   if (isNode) module.exports = api; else root.ShokaFormSample = api;
 })(typeof window !== 'undefined' ? window : globalThis);

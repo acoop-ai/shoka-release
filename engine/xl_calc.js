@@ -1,7 +1,7 @@
 // 式の答えを出す小さな部品（外の部品なし・ブラウザと Node で同じ）。
 //   書き出す Excel の式は、ここで計算した答えを <v> に入れる（開いた直後・プレビューでも数が見える）。
 //   扱える形: 数・"文字"・セル（A1 / $A$1 / シート名!A1 / 'シート:シート'!A1＝3D）・範囲・+ - * /・単項の -・比べる（= <> < > <= >=）・かっこ
-//   関数: SUM・SUMIF（等しい だけ）・COUNT・N・OR・IF・ROUND・ROUNDDOWN・IFERROR。それ以外は Error（作る側の間違いとして止める）。
+//   関数: SUM・SUMIF（等しい と、数との大小 ">0" など）・MAX・COUNT・N・OR・IF・ROUND・ROUNDDOWN・IFERROR。それ以外は Error（作る側の間違いとして止める）。
 (function (root) {
   'use strict';
   var DIV0 = { error: '#DIV/0!' };
@@ -168,8 +168,18 @@
         }
         case 'SUMIF': {
           var crit = ev(a[1], cur); var rng = cells(a[0], cur); var sr = cells(a[2] || a[0], cur); var t = 0;
-          for (var k = 0; k < rng.length; k++) if (rng[k] === crit && typeof sr[k] === 'number') t += sr[k];
+          var cmp = typeof crit === 'string' ? /^(>=|<=|>|<)(-?[0-9.]+)$/.exec(crit) : null; // ">0" など＝数のセルだけを比べる（Excel と同じ）
+          var lim = cmp ? Number(cmp[2]) : 0, op = cmp ? cmp[1] : '';
+          for (var k = 0; k < rng.length; k++) {
+            var hit = cmp ? typeof rng[k] === 'number' && (op === '>' ? rng[k] > lim : op === '<' ? rng[k] < lim : op === '>=' ? rng[k] >= lim : rng[k] <= lim) : rng[k] === crit;
+            if (hit && typeof sr[k] === 'number') t += sr[k];
+          }
           return t;
+        }
+        case 'MAX': { // 数・セル・四則だけ（範囲は使わない）
+          var mx = null;
+          for (var i4 = 0; i4 < a.length; i4++) { var mv = num(ev(a[i4], cur)); if (isErr(mv)) return mv; if (mx === null || mv > mx) mx = mv; }
+          return mx === null ? 0 : mx;
         }
         case 'COUNT': { // 数のセルの数（範囲の中の誤り・文字は数えない）
           var cnt = 0;

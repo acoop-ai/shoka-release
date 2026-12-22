@@ -239,7 +239,7 @@
 
   // ---------- 表を作る ----------
   function emptyNode(label, kind, n) {
-    return { label: label, kind: kind, plan: 0, planAmt: 0, lyPlan: 0, neg: 0, deliv: new Array(n).fill(0),
+    return { label: label, kind: kind, plan: 0, planAmt: 0, lyPlan: 0, neg: 0, left: 0, deliv: new Array(n).fill(0),
       q: new Array(n).fill(0), a: new Array(n).fill(0), miss: new Array(n).fill(0), slots: new Array(n).fill(0),
       lyq: new Array(n).fill(0), cmpNow: new Array(n).fill(0), cmpLy: new Array(n).fill(0), lyHasData: false,
       lyS: 0, lySHas: false, children: [] };
@@ -257,7 +257,7 @@
     return any ? s : null;
   }
   function addInto(dst, src) {
-    dst.plan += src.plan; dst.planAmt += src.planAmt; dst.lyPlan += src.lyPlan; dst.neg += src.neg;
+    dst.plan += src.plan; dst.planAmt += src.planAmt; dst.lyPlan += src.lyPlan; dst.neg += src.neg; dst.left += src.left;
     dst.lyS += src.lyS; if (src.lySHas) dst.lySHas = true;
     for (var i = 0; i < dst.q.length; i++) {
       dst.q[i] += src.q[i]; dst.a[i] += src.a[i]; dst.miss[i] += src.miss[i]; dst.slots[i] += src.slots[i]; dst.deliv[i] += src.deliv[i];
@@ -271,6 +271,8 @@
    * 返す: { cols:[[日…]], before（販売開始〜始まりの前日・無ければ null）, asOf, cats, areas, total }
    *   node.q[i]＝列 i の売れた数（before のときの列 0 は期間の和）。miss[i]＝まだ入っていない日×商品×店の数。
    *   売れた数は、店に初めて納める日から数える。消化率の分母＝納品数の合計（plan＝在庫とみなす・見本と同じ）。neg＝残数がマイナスの商品×店の数。
+   *   left＝送り込みの残り（PO 2026-12-22）: 店ごと・商品ごとに、計画より売れていない分だけの和（計画を超えて売れた店の分と差し引きしない・まだ納めていない分も入る＝残数と同じ数え方）。
+   *     エリアの合計だけの計画の商品（東北）は、エリアで 計画 − 売れた数（マイナスは 0）。Excel の計の行の「送り込みの残り」と同じ数。
    *   前年の消化率＝前年の計画がある商品×店だけの 前年累計÷前年計画（lyq・lyPlan・前年の見本と同じ）。
    *   前年比＝前年の数が入っている商品×店だけの 今年累計÷前年同日累計（cmpNow・cmpLy）。
    *   前年同日（lyS・lySHas）＝計画か今年の売れた数がある商品×店の、asOf までの前年の同じ月日の和（lySame・Excel の「前年同日 売れた数」の列と同じ数）。
@@ -326,7 +328,7 @@
     var apNodes = new Map(); var areaPlanNode = function (a) { if (!apNodes.has(a)) apNodes.set(a, emptyNode('', 'areaplan', n)); return apNodes.get(a); };
     var oneArea = opts.area && opts.area !== '全部';
     plan.items.forEach(function (it) {
-      var askMiss = false;
+      var askMiss = false; var apSold = {}; // エリアの合計だけの計画の店の、売れた数（エリアごと）
       var itemNode = emptyNode(it.name, 'item', n); itemNode.item = it;
       var lyRow = ly[it.jan] || {};
       // 前年同日は Excel の本に載る商品だけ（form_sample.gather と同じ: そのエリアに納める商品）
@@ -366,7 +368,9 @@
         if (!planQ && !sold && !lyPlan && !ap) return; // 計画も売れた数も無い店は空ける（前年同日も数えない＝Excel・シャンメリーの形と同じ）
         if (inBook && lsAny) { cell.lyS = ls; cell.lySHas = true; }
         // 残数（納品数 − 売れた数）がマイナス＝送り込みより前に仕入れを起こしていた、と判定（PO 2026-12-14・見本の残数と同じ）
-        if (asOfCol >= 0) { var cq = 0; for (var z = 0; z <= asOfCol; z++) cq += cell.q[z]; if (cq > planQ && !ap) cell.neg = 1; }
+        var cq = 0; if (asOfCol >= 0) for (var z = 0; z <= asOfCol; z++) cq += cell.q[z];
+        if (ap) apSold[area] = (apSold[area] || 0) + cq;
+        else if (cq > planQ) cell.neg = 1; else cell.left = planQ - cq;
         if (lyAny) { cell.lyHasData = true; cell.cmpNow = cell.q.slice(); cell.cmpLy = lyq.slice(); }
         if (lyPlan && lyAny) cell.lyq = lyq; else cell.lyPlan = 0; // 前年の消化率は、前年の計画と数の両方がある所だけ
         addInto(itemNode, cell); addInto(total, cell);
@@ -380,7 +384,7 @@
       });
       areaList.forEach(function (a) {
         var P = areaPlanOf(it, a); if (!P) return;
-        var ac = emptyNode('', 'areaplan', n); ac.plan = P; ac.planAmt = P * (priceOf(it, a).price || 0); ac.deliv.fill(P);
+        var ac = emptyNode('', 'areaplan', n); ac.plan = P; ac.planAmt = P * (priceOf(it, a).price || 0); ac.deliv.fill(P); ac.left = Math.max(0, P - (apSold[a] || 0));
         addInto(itemNode, ac); addInto(total, ac); if (catMap.get(it.category)) addInto(catMap.get(it.category), ac); addInto(areaPlanNode(a), ac);
       });
       if (itemNode.plan || itemNode.q.some(Boolean) || itemNode.lyPlan) {

@@ -7,7 +7,7 @@
   'use strict';
   var C = window.APP_CONFIG || {};
   var S = window.Shoka, F = window.ShokaFormSample, FS = window.ShokaFormShan, BK = window.BumonBook, V = window.BumonView, X = window.YakuinXlsx;
-  var APP_BUILD = 'shoka-web-0.5.4'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
+  var APP_BUILD = 'shoka-web-0.5.5'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
   var SESSION_KEY = 'shoka-session-v1';
   // 表の形（PO 2026-12-21）: 店舗向け＝見本 3-1/3-2 の形（店ごとのシート）・本部向け＝バイヤーの進捗リストの縦の形。その人のブラウザが覚え、どの商品群も出力も同じ形
   var FORM_KEY = 'shoka-form-v1';
@@ -277,32 +277,51 @@
       box.innerHTML = d.rows.length ? h : '記録はまだありません。';
     } catch (e) { box.textContent = '読めませんでした（' + e.message + '）'; }
   }
-  function expectedJans(dateThisYear) {
-    var s = new Set();
-    st.book.plans.forEach(function (p) {
-      var b = p.first_delivery && p.first_delivery < st.book.year + '-12-01' ? p.first_delivery : (p.first_delivery || st.book.year + '-12-01');
-      if (dateThisYear >= b && dateThisYear <= p.sell_end) p.items.forEach(function (it) { s.add(it.jan); });
+  /** その日に売っている商品群か（初回の納品〜販売の終わり・納品日が計画表に無ければ 12/1 から） */
+  function onSale(p, d) { return d >= (p.first_delivery || st.book.year + '-12-01') && d <= p.sell_end; }
+  /** そのエリアに計画の数がある商品か（計画 0 の商品は、入っていなくても黄色にしない） */
+  function hasPlan(it, a) {
+    return S.areaPlanOf(it, a) > 0 || Object.keys(it.deliv || {}).some(function (c) { var s = st.idx.byCode.get(c); return !!s && s.area === a && it.deliv[c].some(function (x) { return x[1] > 0; }); });
+  }
+  /** 実績1本ごとの、エリア別に入っている計画の商品。上の「入っている日」の表と下の一覧は、どちらもこれを数える（PO 2026-12-22「上と下の数が合っていない」） */
+  var takenMap = new Map(); // 実績の1本 → [エリアの順に、入っている商品の並び]
+  function countTaken() {
+    var areas = bookAreas(); takenMap = new Map();
+    st.ledger.recs.forEach(function (r) { var jans = st.ledger.jansOf(r); takenMap.set(r, areas.map(function (a) { return takenIn(r, a, jans); })); });
+  }
+  /** その日（1日分の実績の並び）の、エリア i に入っている商品。rec＝押したときに開く1本（いちばん多く入っている物・同じなら処理日時の新しい物） */
+  function dayIn(list, i) {
+    var best = null, bn = 0, n = 0; var all = null;
+    (list || []).forEach(function (r) {
+      var t = takenMap.get(r)[i]; if (!t.length) return; n++;
+      if (!best || t.length > bn || (t.length === bn && r.processed > best.processed)) { best = r; bn = t.length; }
+      if (!all) all = t; else { var s = new Set(all); t.forEach(function (x) { s.add(x); }); all = Array.from(s); }
     });
-    return s;
+    return best ? { items: all, rec: best, n: n } : null;
   }
   function renderIntake() {
-    var y = st.book.year; var recs = st.ledger.recs;
+    var y = st.book.year; var recs = st.ledger.recs; countTaken();
     $('cnt-files').textContent = recs.length;
     $('allSum').textContent = '入っている実績（' + recs.length + '本）';
     // 入っている日（今年・前年 × 11/1〜12/31）
     var days = S.daysBetween(y + '-11-01', y + '-12-31'); var today = todayIso();
-    var h = '<thead><tr><th class="y"></th>' + days.map(function (d) { var w = wd(d); return '<th class="' + (w === 0 ? 'sun' : w === 6 ? 'sat' : '') + '">' + md(d) + '</th>'; }).join('') + '</tr></thead><tbody>';
+    var areas = bookAreas(); var byDay = new Map(); // 日 → その日の実績
+    recs.forEach(function (r) { if (r.from !== r.to) return; var l = byDay.get(r.from); if (l) l.push(r); else byDay.set(r.from, [r]); });
+    var h = '<thead><tr><th class="y"></th><th class="a"></th>' + days.map(function (d) { var w = wd(d); return '<th class="' + (w === 0 ? 'sun' : w === 6 ? 'sat' : '') + '">' + md(d) + '</th>'; }).join('') + '</tr></thead><tbody>';
     [[y, '今年'], [y - 1, '前年']].forEach(function (yy) {
-      h += '<tr><th class="y">' + yy[1] + '</th>';
-      days.forEach(function (d) {
-        var dd = yy[0] === y ? d : S.lastYear(d); var cv = st.ledger.cover.get(dd);
-        var exp = expectedJans(d); var have = 0;
-        if (cv) exp.forEach(function (j) { if (cv.has(j)) have++; });
-        var cls = !cv ? 'none' : !exp.size ? 'have' : have >= exp.size ? 'have' : 'part';
-        var t = !cv ? '' : (exp.size ? have + '/' + exp.size : cv.size);
-        h += '<td class="' + cls + (d === today && yy[0] === y ? ' today' : '') + '" title="' + md(dd) + (cv ? '：計画の商品 ' + exp.size + '品のうち ' + have + '品が入っている' : '：まだ入っていない') + '">' + (cv ? (exp.size ? have : cv.size) : '') + '</td>';
+      areas.forEach(function (a, i) {
+        h += '<tr' + (i ? '' : ' class="yr"') + '>' + (i ? '' : '<th class="y" scope="rowgroup" rowspan="' + areas.length + '">' + yy[1] + '</th>') + '<th class="a" scope="row">' + esc(a) + '</th>';
+        var items = areaItems(a).filter(function (k) { return hasPlan(k.it, a); });
+        days.forEach(function (d) {
+          var dd = yy[0] === y ? d : S.lastYear(d); var x = dayIn(byDay.get(dd), i);
+          var got = x ? new Set(x.items.map(function (k) { return k.it; })) : null;
+          var miss = x ? items.filter(function (k) { return !got.has(k.it) && onSale(k.p, d); }) : []; // 計画があって、その日に売っているのに、入っていない商品（あれば黄）
+          var tip = md(dd) + ' ' + a + (x ? '：' + x.items.length + '品が入っている' + (x.n > 1 ? '（' + x.n + '本）' : '') + '。押すと下の一覧のその日へ' + (miss.length ? '\n入っていない計画の商品 ' + miss.length + '品: ' + miss.slice(0, 8).map(function (k) { return k.it.name; }).join('、') + (miss.length > 8 ? ' ほか' : '') : '') : '：まだ入っていない');
+          h += '<td class="' + (!x ? 'none' : miss.length ? 'part' : 'have') + (d === today && yy[0] === y ? ' today' : '') + '" title="' + esc(tip) + '">' +
+            (x ? '<button type="button" class="cvb" tabindex="-1" data-go="' + esc(x.rec.key) + '" data-a="' + esc(a) + '">' + x.items.length + '</button>' : '') + '</td>'; // 矢印の動きは下の一覧で（Tab で 600 個を通らない）
+        });
+        h += '</tr>';
       });
-      h += '</tr>';
     });
     $('cov').innerHTML = h + '</tbody>';
     var cw = document.querySelector('.covwrap'); cw.scrollLeft = cw.scrollWidth; // 12月の終わりの側を見せる
@@ -316,8 +335,7 @@
     var areas = bookAreas();
     $('tFiles').tHead.innerHTML = '<tr><th>売上の日</th><th>処理日時</th><th class="num">商品</th><th class="num">店</th>' + areas.map(function (a) { return '<th class="num">' + esc(a) + '</th>'; }).join('') + '<th>ファイル</th><th></th></tr>';
     $('tFiles').tBodies[0].innerHTML = sorted.map(function (r) {
-      var stores = new Set(r.facts.map(function (f) { return f[1]; })).size; var jans = st.ledger.jansOf(r);
-      var taken = areas.map(function (a) { return takenIn(r, a, jans); });
+      var stores = new Set(r.facts.map(function (f) { return f[1]; })).size; var taken = takenMap.get(r);
       var all = new Set(); taken.forEach(function (t) { t.forEach(function (x) { all.add(x.it.jan); }); }); // 商品＝どれかのエリアの計画の商品で、入っている物（帳票の見出しの単品指定は 99 品までしか書かれないので数えない・0.5.4）
       return '<tr><td>' + dayOf(r) + '</td><td>' + esc(r.processed.replace('T', ' ')) + '</td><td class="num">' + (all.size || '—') + '</td><td class="num">' + stores + '</td>' +
         areas.map(function (a, i) {
@@ -348,6 +366,18 @@
     if (!inBtn) return;
     var b = inBtn; inBtn = null; $('inPop').hidden = true; $('inBody').textContent = '';
     b.setAttribute('aria-expanded', 'false'); if (focus && b.isConnected) b.focus({ preventScroll: true });
+  }
+  /** 上の「入っている日」の数字 → 下の一覧の同じ日・同じエリアの数字へ（一覧がたたんであれば開く）。押した所と着いた所に同じ印を付ける */
+  var goNext = null; // 一覧が開いたら動く先
+  function goFile(key, a) {
+    if (!$('allFiles').open) { goNext = [key, a]; $('allFiles').open = true; return; } // 一覧は、開いた合図のあとに描かれる
+    closeIn(); goNext = null;
+    var to = function (sel, at) { return Array.from(document.querySelectorAll(sel)).find(function (x) { return x.getAttribute(at) === key && x.getAttribute('data-a') === a; }); };
+    var b = to('#tFiles [data-in]', 'data-in'); if (!b) return;
+    document.querySelectorAll('#tFiles tr.here, #cov .cvb.here').forEach(function (x) { x.classList.remove('here'); });
+    var tr = b.closest('tr'); tr.classList.add('here'); var c = to('#cov .cvb', 'data-go'); if (c) c.classList.add('here');
+    var box = b.closest('.tbl'); box.scrollTop += tr.getBoundingClientRect().top - box.getBoundingClientRect().top - (box.clientHeight - tr.offsetHeight) / 2;
+    box.scrollIntoView({ block: 'nearest' }); b.focus({ preventScroll: true });
   }
   function openIn(b) {
     var r = st.ledger.recs.find(function (x) { return x.key === b.getAttribute('data-in'); }); var a = b.getAttribute('data-a'); if (!r) return;
@@ -525,7 +555,7 @@
         if (t.lySHas) { lyTxt = '・前年同日 ' + int(t.lyS) + ' 個' + (t.lyS ? '・前年比 ' + ratioHtml(sold / t.lyS) : ''); lyShown = true; }
         else lyTxt = '・前年の実績はまだ入っていません';
       }
-      $('concl').innerHTML = esc(title) + '：' + md(v.asOf) + ' までの消化率 ' + pct(rate) + '<span class="sub">売れた ' + int(sold) + ' ／ 計画 ' + int(t.plan) + ' 個' + lyTxt + '</span>';
+      $('concl').innerHTML = esc(title) + '：' + md(v.asOf) + ' までの消化率 ' + pct(rate) + '<span class="sub">売れた ' + int(sold) + ' ／ 計画 ' + int(t.plan) + ' 個' + (t.plan ? '・送り込みの残り ' + int(t.left) + ' 個' : '') + lyTxt + '</span>';
     } else {
       $('concl').innerHTML = esc(title) + '：今年の実績はまだ入っていません<span class="sub">計画 ' + int(t.plan) + ' 個・' + (p.first_delivery ? '初回の納品 ' + md(p.first_delivery) : '納品日は計画表に無し') + '・販売の終わり ' + md(p.sell_end) + (lyRate != null ? '・前年の最終の消化率 ' + pct(lyRate) : '') + '</span>';
     }
@@ -854,7 +884,8 @@
     window.addEventListener('dragover', function (e) { e.preventDefault(); });
     window.addEventListener('drop', function (e) { e.preventDefault(); });
     $('tFiles').addEventListener('click', function (e) { var b = e.target.closest('[data-rm]'); if (b) removeRec(b.getAttribute('data-rm')); });
-    $('allFiles').addEventListener('toggle', renderFiles);
+    $('allFiles').addEventListener('toggle', function () { renderFiles(); if (goNext && $('allFiles').open) goFile(goNext[0], goNext[1]); });
+    $('cov').addEventListener('click', function (e) { var b = e.target.closest('[data-go]'); if (b) goFile(b.getAttribute('data-go'), b.getAttribute('data-a')); });
     // エリアの数字: 押すと一覧・もう一度押す／閉じる／Esc／外を押すと閉じる
     document.addEventListener('click', function (e) {
       var b = e.target.closest('#tFiles [data-in]');
