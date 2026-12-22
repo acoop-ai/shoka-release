@@ -208,6 +208,10 @@
     var hit = false; bd.forEach(function (l) { if (!hit) for (var i = 0; i < l.length; i++) if (!l[i].areas || l[i].areas.indexOf(area) >= 0) { hit = true; break; } });
     return hit;
   };
+  /** この1本が取り出した JAN の集まり（行が無い商品＝その日は売れていない も入る） */
+  Ledger.prototype.jansOf = function (rec) { return new Set(coveredJans(rec, this.extra)); };
+  /** 商品（計画の本の1行）が、その JAN の集まりに入っているか。旧JAN で入っていても、その商品が入っている */
+  function takenBy(it, jans) { return jans.has(it.jan) || (it.olds || []).some(function (o) { return jans.has(o); }); }
   Ledger.prototype.dates = function () { return Array.from(this.cover.keys()).sort(); };
   /** 入れる前に、この1本がどう扱われるかを決める（画面の行に出す字）。 */
   Ledger.prototype.classify = function (rec, planYear) {
@@ -410,7 +414,7 @@
   /** 列 i までの累計 */
   function cum(arr, i) { var s = 0; for (var k = 0; k <= i; k++) s += arr[k]; return s; }
 
-  var api = { readActual: readActual, Ledger: Ledger, oldsOf: oldsOf, bookLabel: bookLabel, StoreIndex: StoreIndex, buildView: buildView, defaultStart: defaultStart, cum: cum, lySame: lySame, priceOf: priceOf, areaPlanOf: areaPlanOf,
+  var api = { readActual: readActual, Ledger: Ledger, oldsOf: oldsOf, bookLabel: bookLabel, StoreIndex: StoreIndex, buildView: buildView, defaultStart: defaultStart, cum: cum, lySame: lySame, priceOf: priceOf, areaPlanOf: areaPlanOf, takenBy: takenBy,
     normName: normName, addDays: addDays, lastYear: lastYear, daysBetween: daysBetween };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Shoka = api;
 })(typeof window !== 'undefined' ? window : globalThis);
