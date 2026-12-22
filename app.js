@@ -7,7 +7,7 @@
   'use strict';
   var C = window.APP_CONFIG || {};
   var S = window.Shoka, F = window.ShokaFormSample, FS = window.ShokaFormShan, BK = window.BumonBook, V = window.BumonView, X = window.YakuinXlsx;
-  var APP_BUILD = 'shoka-web-0.5.3'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
+  var APP_BUILD = 'shoka-web-0.5.4'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
   var SESSION_KEY = 'shoka-session-v1';
   // 表の形（PO 2026-12-21）: 店舗向け＝見本 3-1/3-2 の形（店ごとのシート）・本部向け＝バイヤーの進捗リストの縦の形。その人のブラウザが覚え、どの商品群も出力も同じ形
   var FORM_KEY = 'shoka-form-v1';
@@ -317,9 +317,11 @@
     $('tFiles').tHead.innerHTML = '<tr><th>売上の日</th><th>処理日時</th><th class="num">商品</th><th class="num">店</th>' + areas.map(function (a) { return '<th class="num">' + esc(a) + '</th>'; }).join('') + '<th>ファイル</th><th></th></tr>';
     $('tFiles').tBodies[0].innerHTML = sorted.map(function (r) {
       var stores = new Set(r.facts.map(function (f) { return f[1]; })).size; var jans = st.ledger.jansOf(r);
-      return '<tr><td>' + dayOf(r) + '</td><td>' + esc(r.processed.replace('T', ' ')) + '</td><td class="num">' + (r.asked ? r.asked.length : '—') + '</td><td class="num">' + stores + '</td>' +
-        areas.map(function (a) {
-          var n = takenIn(r, a, jans).length;
+      var taken = areas.map(function (a) { return takenIn(r, a, jans); });
+      var all = new Set(); taken.forEach(function (t) { t.forEach(function (x) { all.add(x.it.jan); }); }); // 商品＝どれかのエリアの計画の商品で、入っている物（帳票の見出しの単品指定は 99 品までしか書かれないので数えない・0.5.4）
+      return '<tr><td>' + dayOf(r) + '</td><td>' + esc(r.processed.replace('T', ' ')) + '</td><td class="num">' + (all.size || '—') + '</td><td class="num">' + stores + '</td>' +
+        areas.map(function (a, i) {
+          var n = taken[i].length;
           return '<td class="num">' + (n ? '<button type="button" class="nb" data-in="' + esc(r.key) + '" data-a="' + esc(a) + '" aria-haspopup="dialog" aria-expanded="false" aria-label="' + esc(a) + ' ' + n + '品の一覧">' + n + '</button>' : '<span class="nil">—</span>') + '</td>';
         }).join('') +
         '<td class="fname">' + esc(r.name) + '</td><td>' + (isPO() ? '<button type="button" class="btn sm" data-rm="' + esc(r.key) + '">外す</button>' : '') + '</td></tr>';
