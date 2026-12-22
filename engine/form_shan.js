@@ -89,7 +89,7 @@
     var next = 164; var idRe = /numFmtId="(\d+)"/g; var mi;
     var nfs = /<numFmts\b[^>]*>([\s\S]*?)<\/numFmts>/.exec(xml);
     while (nfs && (mi = idRe.exec(nfs[1]))) next = Math.max(next, Number(mi[1]) + 1);
-    var added = [], fmts = [], cache = new Map();
+    var added = [], fmts = [], fonts = [], cache = new Map();
     function withFmt(s, code) {
       var key = s + '|' + code; if (cache.has(key)) return cache.get(key);
       var id = next++;
@@ -108,14 +108,29 @@
       x = /applyAlignment="/.test(x) ? x.replace(/applyAlignment="[^"]*"/, 'applyAlignment="1"') : x.replace(/^<xf/, '<xf applyAlignment="1"');
       var n = xfs.length + added.length; added.push(x); cache.set(key, n); return n;
     }
+    /** 元の書式の字を小さくして、折り返して中央にそろえた物（狭い列に長い名前を2行で入れる） */
+    function withSmallWrap(s, pt) {
+      var key = s + '|折返' + pt; if (cache.has(key)) return cache.get(key);
+      var fx0 = /<fonts\b[^>]*>([\s\S]*?)<\/fonts>/.exec(xml); var x = withShrink(s); x = xfOf(x);
+      var list = fx0 ? fx0[1].match(/<font\b[^>]*\/>|<font\b[^>]*>[\s\S]*?<\/font>/g) : [];
+      var base = list[Number((/\bfontId="(\d+)"/.exec(x) || [0, 0])[1])];
+      if (base && /<sz val="[^"]*"\/>/.test(base)) {
+        x = x.replace(/\bfontId="\d+"/, 'fontId="' + (list.length + fonts.length) + '"').replace(/ applyFont="[^"]*"/, '').replace(/^<xf/, '<xf applyFont="1"');
+        fonts.push(base.replace(/<sz val="[^"]*"\/>/, '<sz val="' + pt + '"/>'));
+      }
+      x = x.replace(/<alignment[^>]*>/, '<alignment horizontal="center" vertical="center" wrapText="1"/>');
+      var n = xfs.length + added.length; added.push(x); cache.set(key, n); return n;
+    }
     function out() {
       if (!added.length) return xml;
       var y = xml.replace(cx[0], '<cellXfs count="' + (xfs.length + added.length) + '">' + cx[2] + added.join('') + '</cellXfs>');
+      if (fonts.length) y = y.replace(/<fonts\b[^>]*>([\s\S]*?)<\/fonts>/, function (m, inner) { return '<fonts count="' + (inner.match(/<font\b/g).length + fonts.length) + '">' + inner + fonts.join('') + '</fonts>'; });
+      if (!fmts.length) return y;
       var nf = /<numFmts count="(\d+)">([\s\S]*?)<\/numFmts>/.exec(y);
       return nf ? y.replace(nf[0], '<numFmts count="' + (Number(nf[1]) + fmts.length) + '">' + nf[2] + fmts.join('') + '</numFmts>')
         : y.replace(/(<styleSheet\b[^>]*>)/, '$1<numFmts count="' + fmts.length + '">' + fmts.join('') + '</numFmts>');
     }
-    return { withFmt: withFmt, withShrink: withShrink, isGeneral: function (s) { return /numFmtId="0"/.test(xfOf(s)); }, xml: out };
+    return { withFmt: withFmt, withShrink: withShrink, withSmallWrap: withSmallWrap, isGeneral: function (s) { return /numFmtId="0"/.test(xfOf(s)); }, xml: out };
   }
 
   function dayLabel(iso) { return Number(iso.slice(5, 7)) + '月' + Number(iso.slice(8, 10)) + '日'; }
@@ -192,11 +207,12 @@
       put(r, COL.tot, '合計');
     }
     /** 塊の行番号を決める（納品の行の数 nd・実績の行の数は全部の塊で同じ） */
-    function layout(top, nd) {
+    function layout(top, nd, isSum) {
       var b = { top: top, code: top, head: top + 1, d0: top + 2, d1: top + 1 + nd };
       b.buy = b.d1 + 1; b.plan = b.buy + 1;
       b.acts = actLabels.map(function (x, k) { return b.plan + 1 + k; });
-      b.total = b.plan + 1 + actLabels.length; b.rest = b.total + 1; b.rate = b.rest + 1;
+      b.total = b.plan + 1 + actLabels.length; b.rest = b.total + 1;
+      if (isSum) { b.left = b.rest + 1; b.rate = b.left + 1; } else b.rate = b.rest + 1; // 計の塊だけ「送り込みの残り」の行（PO 12/22）
       if (lyRows) { b.lyS = b.rate + 1; b.lyR = b.lyS + 1; b.sales = b.lyR + 1; } else b.sales = b.rate + 1;
       b.avg = b.sales + 1; b.profit = b.avg + 1; b.gap = b.profit + 1;
       return b;
@@ -225,6 +241,10 @@
       eachStore(function (c) { fx(r, c, A(c, b.plan) + '-' + A(c, b.total)); });
       fx(r, COL.tot, rowSum(r));
       if (!total) fx(r, COL.cs, 'ROUND(' + A(COL.tot, r) + '/' + A(4, b.d0) + ',1)');
+      if (total) { // 送り込みの残り（式は sumBlock で）。狭い列なので、名前は小さい字で2行・行も2行分の高さ
+        var lr = rowAt(b.left, T.rest); put(b.left, 8, F.LEFT_LABEL); var lc = cellOf(b.left, 8); lc.s = sty.withSmallWrap(lc.s || 0, 7);
+        lr.attrs = lr.attrs.replace(/\s*\b(ht|customHeight)="[^"]*"/g, '') + ' ht="20.25" customHeight="1"';
+      }
       r = b.rate; rowAt(r, T.rate); put(r, 8, '消化率');
       rangeOf(COL.st0, COL.tot).forEach(function (c) { fx(r, c, 'IF(N(' + A(c, b.plan) + ')=0,"",' + A(c, b.total) + '/' + A(c, b.plan) + ')'); rate(r, c); });
       if (lyRows) {
@@ -281,7 +301,7 @@
       put(b.total, COL.ly, lySameOf(pick)); like(b.total, COL.ly); ratio(b.total); // 前年同日・前年同日比（PO 12/21「前年同日比＝進捗率」）
     }
     function sumBlock(label, parts, cat) {
-      var tb = layout(top, 1);
+      var tb = layout(top, 1, true);
       codeRow(tb.code, false); headRow(tb.head);
       rowAt(tb.d0, T.deliv); put(tb.d0, 2, label);
       var sumOf = function (c, key, blankIfNone) {
@@ -291,6 +311,9 @@
       eachStore(function (c) { fx(tb.d0, c, sumOf(c, 'buy')); });
       fx(tb.d0, COL.tot, rowSum(tb.d0));
       lowerRows(tb, true, sumOf);
+      // 送り込みの残り: 店の列＝残数がプラスの商品の和・合計の列＝店の和（エリアの合計だけの計画の商品＝エリアで 計画 − 売れた数・マイナスは 0）
+      eachStore(function (c) { if (g.areaMode) put(tb.left, c, null); else fx(tb.left, c, parts.map(function (p) { return 'MAX(0,' + A(c, p.rest) + ')'; }).join('+')); });
+      fx(tb.left, COL.tot, g.areaMode ? parts.map(function (p) { return 'SUMIF(' + rng(p.rest) + ',">0")' + (p.areaPlan ? '+MAX(0,' + A(COL.tot, p.rest) + '-' + rowSum(p.rest) + ')' : ''); }).join('+') : rowSum(tb.left));
       if (g.areaMode) {
         eachStore(function (c) { put(tb.plan, c, null); put(tb.rest, c, null); });
         fx(tb.plan, COL.tot, 'SUM(' + parts.map(function (b) { return A(COL.tot, b.plan); }).join(',') + ')');
@@ -325,6 +348,7 @@
       });
       lowerRows(b, false);
       var aP = S.areaPlanOf(it, opts.area);
+      b.areaPlan = aP > 0;
       if (aP) { // エリアの合計だけの計画（東北の進捗表・PO 12/21）
         eachStore(function (c, s) { var cell = s.cells.get(it.jan); if (cell && cell.ap) { put(b.plan, c, null); put(b.rest, c, null); } });
         fx(b.plan, COL.tot, rowSum(b.plan) + '+' + aP);

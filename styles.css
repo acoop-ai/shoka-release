@@ -62,7 +62,14 @@ section.screen > h2 .lead1 { font-size: 13px; font-weight: 400; color: var(--sub
 .covwrap { overflow-x: auto; max-width: 100%; border: 1px solid var(--line); border-radius: 8px; }
 table.cov { border-collapse: collapse; font-size: 12px; }
 table.cov th, table.cov td { border-right: 1px solid #eef1f5; padding: 2px 4px; text-align: center; min-width: 30px; white-space: nowrap; }
-table.cov th.y { position: sticky; left: 0; background: #fff; text-align: left; min-width: 64px; font-weight: 700; z-index: 1; }
+table.cov th.y { position: sticky; left: 0; background: #fff; text-align: left; min-width: 40px; width: 40px; font-weight: 700; z-index: 1; vertical-align: top; }
+table.cov th.a { position: sticky; left: 39px; background: #fff; text-align: left; min-width: 56px; font-weight: 600; z-index: 1; }
+table.cov tr.yr > * { border-top: 1px solid var(--line); }
+table.cov td { padding: 0; }
+.cvb { display: block; width: 100%; min-height: 24px; padding: 0 4px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.cvb:hover { text-decoration: underline; box-shadow: inset 0 0 0 2px var(--brand); }
+.cvb.here { box-shadow: inset 0 0 0 2px var(--focus); }
+#tFiles tr.here > td { background: #fff7e0; } #tFiles tr.here > td:first-child { box-shadow: inset 4px 0 0 var(--focus); }
 table.cov thead th { color: var(--sub); font-weight: 600; }
 table.cov thead th.sun { color: var(--bad); } table.cov thead th.sat { color: var(--good); }
 table.cov td.have { background: var(--ok-bg); color: var(--ok); font-weight: 700; }
