@@ -8,7 +8,7 @@
   'use strict';
   var C = window.APP_CONFIG || {};
   var S = window.Shoka, F = window.ShokaFormSample, FS = window.ShokaFormShan, BK = window.BumonBook, V = window.BumonView, X = window.YakuinXlsx;
-  var APP_BUILD = 'shoka-web-0.6.5'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
+  var APP_BUILD = 'shoka-web-0.6.6'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
   var MB = window.Mitsubachi || null; // ミツバチの部品（_共通/ミツバチ の写し・直すのは正だけ）
   var SESSION_KEY = 'shoka-session-v1';
   // 表の形（PO 2026-12-21）: 店舗向け＝見本 3-1/3-2 の形（店ごとのシート）・本部向け＝バイヤーの進捗リストの縦の形。その人のブラウザが覚え、どの商品群も出力も同じ形
@@ -164,7 +164,7 @@
     var b = ws.plan, recs = Array.isArray(ws.recs) ? ws.recs : [];
     if (b && Array.isArray(b.stores)) S.fillAreas(recs, S.StoreIndex(b.stores)); // エリアの抜けた帳票は、数のある店のエリアの分として数える（0.6.2）
     st.planJans = S.planJansOf(b); // 旧JAN も
-    st.ledger = new S.Ledger(recs.map(function (r) { return S.planView(r, st.planJans); }), S.oldsOf(b)); st.ver++; // 数えるのは、いまの計画の商品だけ（後から計画に足した商品も数える・0.6.5）。旧JAN（計画の本の olds）の数も、その商品の数に足す
+    st.ledger = new S.Ledger(recs.map(function (r) { return S.planView(r, st.planJans); }), S.oldsOf(b), b.since); st.ver++; // 数えるのは、いまの計画の商品だけ（後から計画に足した商品も数える・0.6.5）。旧JAN（計画の本の olds）の数も、その商品の数に足す
     st.book0 = b && Array.isArray(b.plans) && Array.isArray(b.stores) ? b : null; // 元の計画の本。使うのは、店舗間移動を当てた st.book
     st.moves = Array.isArray(ws.moves) ? ws.moves : []; applyMoves(); // 前の窓口（0.3.x）は moves を返さない＝移動なし
     st.planInfo = ws.planInfo || null;

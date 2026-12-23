@@ -197,9 +197,9 @@
     }
     // 列ごとの前年の日: まとめの列の途中までしか今年の実績が無いときは、前年もその日まで（今年と同じ日数で比べる・前年の列の和＝前年同日。PO 12/22）。先の列は前年の全部の日
     var lyDays = colsDays.map(function (ds) { return asOf && ds.length && ds[0] <= asOf ? ds.filter(function (d) { return d <= asOf; }) : ds; });
-    function lyCol(jan, code, ds) {
+    function lyCol(jan, code, ds, first) {
       var q = 0, any = false;
-      for (var i = 0; i < ds.length; i++) { var got = ledger.get(S.lastYear(ds[i]), jan, code, opts.area); if (got) { any = true; q += got[0]; } }
+      for (var i = 0; i < ds.length; i++) { if (first && ds[i] < first) continue; var got = ledger.get(S.lastYear(ds[i]), jan, code, opts.area); if (got) { any = true; q += got[0]; } }
       return any ? q : null;
     }
     var stores = codes.map(function (code) {
@@ -214,20 +214,21 @@
         colsDays.forEach(function (ds, i) { var g = blank ? null : sumCol(it.jan, code, ds, first); cell.q[i] = g ? g[0] : null; cell.a[i] = g ? g[1] : null; });
         // 計画も売れた数も無い店は空ける（画面の buildView と同じ）。0 と数えると、ほかの店が納品前でも計に 0 が出て「売れなかった」に見える（PO 12/22）
         if (!(cell.plan > 0) && !cell.ap && !cell.q.some(function (x) { return !!x; })) { cell.q = cell.q.map(function () { return null; }); cell.a = cell.a.map(function () { return null; }); }
+        // 前年も、今年と同じ数え始めの日（first）から（PO 2026-12-23・0.6.6）
         // 前年（画面と同じ決まり）: 前年の計画と前年の数の両方がある所だけ。前年同日まで＝同じ月日の列（今年の実績がある最後の日まで）の前年の数
         cell.lyPlan = null; cell.lySame = null; cell.lyS = null;
         var lp = !blank && ly[it.jan] && ly[it.jan][code];
         if (lp) {
           var lyAny = false, lyq = 0;
-          flatDays.forEach(function (d) { var got = ledger.get(S.lastYear(d), it.jan, code, opts.area); if (got) { lyAny = true; if (asOf && d <= asOf) lyq += got[0]; } });
+          flatDays.forEach(function (d) { var got = ledger.get(S.lastYear(d), it.jan, code, opts.area); if (got) { lyAny = true; if (asOf && d <= asOf && (!first || d >= first)) lyq += got[0]; } });
           if (lyAny) { cell.lyPlan = lp; cell.lySame = asOf ? lyq : null; }
         }
         // 前年の計画が無い商品群: 前年同日までの売れた数（計画か今年の売れた数がある所だけ・前年に行の無い所は空＝画面の buildView と同じ。PO 12/17）
-        if (!hasLy && !blank && ((cell.plan || 0) > 0 || cell.q.some(function (x) { return !!x; }) || cell.ap || noPlan.has(code))) cell.lyS = S.lySame(ledger, it.jan, code, opts.area, flatDays, asOf);
+        if (!hasLy && !blank && ((cell.plan || 0) > 0 || cell.q.some(function (x) { return !!x; }) || cell.ap || noPlan.has(code))) cell.lyS = S.lySame(ledger, it.jan, code, opts.area, flatDays, asOf, first);
         // 前年の日ごとの数（計の下の「前年」の行・PO 12/21）: 前年同日と同じ店×商品だけ（前年の計画がある商品群＝前年の計画と前年の数がある所・ほか＝計画か今年の売れた数がある所）。
         //   列ごとに前年の同じ月日の和（今年の実績の最後の日より後も＝前年の進み方を先まで見せる）・前年の行が1日も無い列は空
         cell.lyDay = null;
-        if (hasLy ? cell.lyPlan !== null : (!blank && ((cell.plan || 0) > 0 || cell.q.some(function (x) { return !!x; }) || cell.ap || noPlan.has(code)))) cell.lyDay = lyDays.map(function (ds) { return lyCol(it.jan, code, ds); });
+        if (hasLy ? cell.lyPlan !== null : (!blank && ((cell.plan || 0) > 0 || cell.q.some(function (x) { return !!x; }) || cell.ap || noPlan.has(code)))) cell.lyDay = lyDays.map(function (ds) { return lyCol(it.jan, code, ds, first); });
         cells.set(it.jan, cell);
       });
       return { code: code, name: s.short, cells: cells };
