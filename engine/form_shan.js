@@ -155,6 +155,7 @@
   function atOf(g, blocks, COL) {
     var idx = {}; (g.mDays.length ? [g.mDays] : []).concat(g.spans).forEach(function (ds, k) { ds.forEach(function (d) { idx[d] = k; }); });
     return {
+      row: function (jan) { var b = blocks.find(function (x) { return x.jan === jan; }); return b ? { sheet: 0, r: b.d0, c: 2 } : null; }, // 探す欄が飛ぶ先＝商品名の升
       find: function (code, jan, date) { var i = g.stores.findIndex(function (s) { return String(s.code) === String(code); }); var b = blocks.find(function (x) { return x.jan === jan; }); return i >= 0 && b && idx[date] !== undefined ? { sheet: 0, r: b.acts[idx[date]], c: COL.st0 + i } : null; },
       hit: function (sheet, r, c) { var b = blocks.find(function (x) { return x.top <= r && r < x.gap; }); return b ? { jan: b.jan, code: c >= COL.st0 && c <= COL.stN ? String(g.stores[c - COL.st0].code) : '' } : null; }
     };

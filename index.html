@@ -6,8 +6,14 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; connect-src 'self' https://script.google.com https://script.googleusercontent.com; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-src https://accounts.google.com; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <title>年末商品の消化率表</title>
-<link rel="icon" href="data:,">
-<link rel="stylesheet" href="styles.css?v=0.6.0">
+<!-- home-icon -->
+<link rel="icon" href="home/tab.svg?v=483aa9ed" type="image/svg+xml">
+<link rel="apple-touch-icon" href="home/icon-180.png?v=483aa9ed">
+<link rel="manifest" href="home/manifest.webmanifest?v=483aa9ed">
+<meta name="apple-mobile-web-app-title" content="消化率表">
+<!-- /home-icon -->
+<link rel="stylesheet" href="mitsubachi.css?v=0.6.2">
+<link rel="stylesheet" href="styles.css?v=0.6.2">
 </head>
 <body>
 <header class="top" role="banner">
@@ -17,6 +23,7 @@
     <button type="button" class="hb" id="totop" title="いちばん上へ" aria-label="↑ TOP">↑<span class="mid"> TOP</span></button>
   </div>
   <div class="name">年末商品の消化率表</div>
+  <div class="find" id="findBox" role="search"><input type="search" id="findQ" placeholder="商品を探す（名前・JAN）" aria-label="商品を探す（名前か JAN・ひらがなやローマ字でも）" aria-expanded="false" aria-controls="findPop" autocomplete="off" spellcheck="false" maxlength="60" disabled></div>
   <div class="right">
     <span class="asof" id="asofTop"></span>
     <span class="who" id="who"></span>
@@ -56,6 +63,7 @@
           <div class="covwrap" aria-label="入っている日"><table class="cov" id="cov"></table></div>
           <p class="covnote">数＝その日に入っている計画の商品（下の一覧と同じ数）。押すと下の一覧のその日へ。黄＝計画のある商品に、まだ入っていない物がある（重ねると名前が出ます）。空き＝まだ入っていない日（表では「未」）</p>
         </details>
+        <div class="inwait" id="inWait"></div>
         <p class="sumline" id="intakeMsg" aria-live="polite"></p>
         <ul class="batch" id="batch" hidden></ul>
         <details class="allf" id="allFiles">
@@ -109,7 +117,7 @@
     <div class="xlbar" id="xlBar" hidden>
       <div class="tg"><span class="tl" aria-hidden="true">シート</span><div class="sheets" id="sheetTabs" role="group" aria-label="シート"></div></div>
     </div>
-    <div class="tbl xlwrap" id="xlWrap" hidden></div>
+    <div class="tbl xlwrap" id="xlWrap" tabindex="-1" hidden></div>
   </section>
 
   <section class="screen po-only" id="admin" aria-labelledby="h-admin" hidden>
@@ -123,6 +131,7 @@
       </div>
       <div class="instat">
         <div class="tbl fit"><table class="t" id="tBook"><thead><tr><th>入っている物</th><th>版</th><th>ファイル</th><th>入れた日時</th></tr></thead><tbody></tbody></table></div>
+        <div class="inwait" id="adminWait"></div>
         <p class="sumline" id="adminMsg" aria-live="polite"></p>
         <details class="allf" id="logDet"><summary>記録（新しい順・300行まで）</summary><div class="tbl fit box" id="logBox"></div></details>
       </div>
@@ -139,11 +148,16 @@
     <p class="err" id="loginErr" role="alert"></p>
   </div>
 </div>
-<div class="overlay" id="busy" role="status" aria-live="polite" hidden><div class="busybox" id="busyMsg"></div></div>
+<div class="overlay" id="busy" role="status" aria-live="polite" hidden></div>
 
 <div class="inpop" id="inPop" role="dialog" aria-labelledby="inT" hidden>
   <div class="inh"><b id="inT"></b><button type="button" class="btn sm" id="inClose">閉じる</button></div>
   <div class="tbl" id="inBox" tabindex="0" aria-label="入っている商品"><table class="t"><thead><tr><th>JAN</th><th>商品名</th><th class="num">売れた数</th></tr></thead><tbody id="inBody"></tbody></table></div>
+</div>
+
+<div class="findpop" id="findPop" role="region" aria-label="探した商品" hidden>
+  <p class="findcnt" id="findCnt" aria-live="polite"></p>
+  <ul id="findList"></ul>
 </div>
 
 <div class="mvtip" id="mvTip" role="group" aria-label="店舗間移動の相手" hidden></div>
@@ -160,18 +174,21 @@
   </div>
 </div>
 
-<script src="vendor/zip.js?v=0.6.0"></script>
-<script src="vendor/xlsx.js?v=0.6.0"></script>
-<script src="vendor/formula.js?v=0.6.0"></script>
-<script src="vendor/book.js?v=0.6.0"></script>
-<script src="vendor/view.js?v=0.6.0"></script>
-<script src="engine/sellthrough.js?v=0.6.0"></script>
-<script src="engine/xl_calc.js?v=0.6.0"></script>
-<script src="engine/xl_pack.js?v=0.6.0"></script>
-<script src="engine/form_sample.js?v=0.6.0"></script>
-<script src="engine/form_shan.js?v=0.6.0"></script>
-<script src="engine/shan_tpl.js?v=0.6.0"></script>
-<script src="config.js?v=0.6.0"></script>
-<script src="app.js?v=0.6.0"></script>
+<script src="vendor/zip.js?v=0.6.2"></script>
+<script src="vendor/xlsx.js?v=0.6.2"></script>
+<script src="vendor/formula.js?v=0.6.2"></script>
+<script src="vendor/book.js?v=0.6.2"></script>
+<script src="vendor/view.js?v=0.6.2"></script>
+<script src="engine/sellthrough.js?v=0.6.2"></script>
+<script src="engine/xl_calc.js?v=0.6.2"></script>
+<script src="engine/xl_pack.js?v=0.6.2"></script>
+<script src="engine/form_sample.js?v=0.6.2"></script>
+<script src="engine/form_shan.js?v=0.6.2"></script>
+<script src="engine/shan_tpl.js?v=0.6.2"></script>
+<script src="config.js?v=0.6.2"></script>
+<script src="mitsubachi.js?v=0.6.2"></script>
+<script src="app.js?v=0.6.2"></script>
+<script src="search-norm.js?v=0.6.2" defer></script>
+<script src="search-words.js?v=0.6.2" defer></script>
 </body>
 </html>
