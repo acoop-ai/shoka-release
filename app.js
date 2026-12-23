@@ -8,7 +8,7 @@
   'use strict';
   var C = window.APP_CONFIG || {};
   var S = window.Shoka, F = window.ShokaFormSample, FS = window.ShokaFormShan, BK = window.BumonBook, V = window.BumonView, X = window.YakuinXlsx;
-  var APP_BUILD = 'shoka-web-0.6.7'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
+  var APP_BUILD = 'shoka-web-0.6.8'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
   var MB = window.Mitsubachi || null; // ミツバチの部品（_共通/ミツバチ の写し・直すのは正だけ）
   var SESSION_KEY = 'shoka-session-v1';
   // 表の形（PO 2026-12-21）: 店舗向け＝見本 3-1/3-2 の形（店ごとのシート）・本部向け＝バイヤーの進捗リストの縦の形。その人のブラウザが覚え、どの商品群も出力も同じ形
@@ -26,7 +26,7 @@
   function int(n) { var s = String(Math.round(n)); var neg = s.charAt(0) === '-'; if (neg) s = s.slice(1); var o = ''; while (s.length > 3) { o = ',' + s.slice(-3) + o; s = s.slice(0, -3); } return (neg ? '−' : '') + s + o; }
   function pct(x) { return x == null || !isFinite(x) ? '—' : (x * 100).toFixed(1) + '%'; }
   function pt(x) { if (x == null || !isFinite(x)) return '—'; var v = (x * 100).toFixed(1); return (x > 0 ? '+' : x < 0 ? '−' : '±') + v.replace('-', '') + 'pt'; }
-  function md(d) { return Number(d.slice(5, 7)) + '/' + Number(d.slice(8, 10)); }
+  var md = S.md; // 月/日
   /** 並んだ日をつないで「11/5〜11/30・12/3」の形に */
   function dayRanges(days) {
     var out = []; var a = null, b = null;
@@ -38,7 +38,9 @@
   function cum(a, i) { return i < 0 ? 0 : S.cum(a, i); }
   function isoOf(t) { return t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0'); }
   function todayIso() { return isoOf(new Date()); }
-  function plan() { return st.book ? st.book.plans.find(function (p) { return p.id === st.planId; }) : null; }
+  function planById(id) { return st.book ? st.book.plans.find(function (p) { return p.id === id; }) : null; }
+  function plan() { return planById(st.planId); }
+  function sum(a) { return a.reduce(function (x, y) { return x + y; }, 0); }
   function isPO() { return !!(st.principal && st.principal.role === 'PO'); }
   function rid() { var a = new Uint8Array(12); crypto.getRandomValues(a); return Array.prototype.map.call(a, function (b) { return (b < 16 ? '0' : '') + b.toString(16); }).join(''); }
   function b64ToBytes(s) { var bin = atob(s); var u = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; }
@@ -109,10 +111,10 @@
     busy(true, 'ログインしています…');
     var err = null;
     try {
-      var d = await callGAS('startSession', { accessToken: accessToken, withWorkspace: true });
+      var d = await callGAS('startSession', { accessToken: accessToken, withWorkspace: true, packed: true });
       st.session = d.session;
       saveSession({ token: d.session, exp: d.expiresAt, principal: d.principal });
-      afterLogin(d.principal, d.workspace);
+      await afterLogin(d.principal, d.workspace);
     } catch (e) { err = e; }
     finally { busy(false); }
     if (err && !(retryable(err) && busyRetry('ログインできませんでした', err.message, function () { startSession(accessToken); }, '閉じる', function () { $('loginErr').textContent = err.message; }))) $('loginErr').textContent = err.message;
@@ -134,20 +136,21 @@
     } catch (e) { $('loginErr').textContent = e.message; var b2 = $('googleLogin'); if (b2) b2.disabled = false; }
   }
   function loadGis() { return new Promise(function (ok, ng) { if (window.google && google.accounts && google.accounts.oauth2) return ok(); var s = document.createElement('script'); s.src = 'https://accounts.google.com/gsi/client'; s.async = true; s.onload = function () { ok(); }; s.onerror = function () { ng(new Error('Google のログインの部品を読めませんでした。通信を確かめてください。')); }; document.head.appendChild(s); }); }
-  function afterLogin(principal, ws) {
+  async function afterLogin(principal, ws) {
     st.principal = principal;
     $('loginBox').hidden = true;
     $('who').textContent = principal.email + '（' + principal.roleLabel + '）';
     $('logout').hidden = false;
     document.querySelectorAll('.po-only').forEach(function (n) { n.hidden = !isPO(); });
-    setWorkspace(ws);
+    await setWorkspace(ws);
   }
+  function getWorkspace() { return callGAS('getWorkspace', { packed: true }); }
   async function resume() {
     var s = loadSession();
     if (!s) return showLogin();
     st.session = s.token;
     busy(true, '読み込み中…'); var err = null;
-    try { var ws = await callGAS('getWorkspace', {}); afterLogin(s.principal, ws); }
+    try { var ws = await getWorkspace(); await afterLogin(s.principal, ws); }
     catch (e) { err = e; }
     finally { busy(false); }
     if (!err || err.code === 'SESSION') return; // 期限切れは callGAS がログインの画面を出す
@@ -156,17 +159,17 @@
   async function logout() { try { await callGAS('endSession', {}); } catch (_) { /* 札を捨てるだけでよい */ } forgetSession(); location.reload(); }
 
   // ---------- 窓口からもらった物を置く ----------
-  function setWorkspace(ws) {
-    ws = ws || {};
+  async function setWorkspace(ws) {
+    var recs = await Promise.all(ws.recs.map(async function (x) { return Object.assign(await S.unpackRec(b64ToBytes(x.z)), { key: x.key, added: x.added, by: x.by }); })); // 実績は縮めて届く（窓口の packRec_）
     st.tpl = {};
     (ws.templates || []).forEach(function (t) { if (TPL_AREAS.indexOf(t.area) >= 0 && typeof t.b64 === 'string') st.tpl[t.area] = { b64: t.b64, info: t.info || {} }; });
     tplCache = {}; books.clear();
-    var b = ws.plan, recs = Array.isArray(ws.recs) ? ws.recs : [];
+    var b = ws.plan;
     if (b && Array.isArray(b.stores)) S.fillAreas(recs, S.StoreIndex(b.stores)); // エリアの抜けた帳票は、数のある店のエリアの分として数える（0.6.2）
     st.planJans = S.planJansOf(b); // 旧JAN も
     st.ledger = new S.Ledger(recs.map(function (r) { return S.planView(r, st.planJans); }), S.oldsOf(b), b.since); st.ver++; // 数えるのは、いまの計画の商品だけ（後から計画に足した商品も数える・0.6.5）。旧JAN（計画の本の olds）の数も、その商品の数に足す
     st.book0 = b && Array.isArray(b.plans) && Array.isArray(b.stores) ? b : null; // 元の計画の本。使うのは、店舗間移動を当てた st.book
-    st.moves = Array.isArray(ws.moves) ? ws.moves : []; applyMoves(); // 前の窓口（0.3.x）は moves を返さない＝移動なし
+    st.moves = ws.moves; applyMoves();
     st.planInfo = ws.planInfo || null;
     st.missing = Array.isArray(ws.missing) ? ws.missing : [];
     if (isPO()) renderAdmin();
@@ -293,7 +296,7 @@
       } catch (e) { out.push(f.name + '：入れられませんでした（' + e.message + '）'); }
     }
     $('adminMsg').textContent = out.join('・'); aw.stage('読み直しています…');
-    try { var ws = await callGAS('getWorkspace', {}); setWorkspace(ws); } catch (e) { $('adminMsg').textContent += '（読み直せませんでした: ' + e.message + '）'; } finally { aw.end(); }
+    try { await setWorkspace(await getWorkspace()); } catch (e) { $('adminMsg').textContent += '（読み直せませんでした: ' + e.message + '）'; } finally { aw.end(); }
   }
   async function loadLog() {
     var box = $('logBox'); box.textContent = '読んでいます…';
@@ -451,9 +454,12 @@
     el.innerHTML = items.map(function (x) { return '<button type="button" data-' + key + '="' + esc(x.v) + '" aria-pressed="' + (x.v === cur) + '"' + (x.off ? ' disabled title="' + esc(x.off) + '"' : '') + '>' + esc(x.t) + (x.n ? '<span class="n">' + esc(x.n) + '</span>' : '') + '</button>'; }).join('');
   }
   function snapshot() { return { dept: st.dept, planId: st.planId, area: st.area, start: st.start, sheet: st.sheet, form: st.form, y: window.scrollY, at: viewAt() }; }
+  /** いまの所を「ひとつ前に戻る」に1つ積む */
+  function remember() { st.hist.push(snapshot()); if (st.hist.length > 50) st.hist.shift(); $('back').disabled = false; st.want = null; }
+  /** 商品群とエリアを選ぶ。もう開いていれば false */
+  function toTable(p, area) { if (st.planId === p.id && st.area === area) return false; st.dept = p.dept; st.planId = p.id; st.area = area; st.start = ''; st.sheet = 0; return true; }
   function change(fn) {
-    st.hist.push(snapshot()); if (st.hist.length > 50) st.hist.shift();
-    st.want = null; fn(); $('back').disabled = false; renderAll();
+    remember(); fn(); renderAll();
   }
   function goBack() {
     var s = st.hist.pop(); if (!s) return;
@@ -513,7 +519,7 @@
     });
   }
   function selectPlan(id) {
-    var p = st.book.plans.find(function (x) { return x.id === id; }); if (!p) return;
+    var p = planById(id); if (!p) return;
     change(function () {
       st.dept = p.dept; st.planId = p.id; st.start = ''; st.sheet = 0;
       if (!inArea(p, st.area)) st.area = areasOf(p)[0];
@@ -528,7 +534,7 @@
     seg($('deptTabs'), st.book.depts.map(function (d) { return { v: d, t: d, off: firstPlan(st.area, d) ? '' : st.area + 'の商品はありません' }; }), st.dept, 'dept');
     seg($('planTabs'), st.book.plans.filter(function (x) { return x.dept === st.dept && inArea(x, st.area); }).map(function (x) { return { v: x.id, t: x.name, n: itemsIn(x, st.area) + '品' }; }), st.planId, 'plan');
     seg($('formTabs'), FORMS, st.form, 'form');
-    var v = S.buildView(st.book, p, st.ledger, { area: st.area || '全部', start: st.start || undefined }); st.view = v; st.soldMap = null;
+    var v = S.buildView(st.book, p, st.ledger, { area: st.area, start: st.start }); st.view = v; st.soldMap = null;
     renderStart(p, v);
     renderSideTree();
     renderSummary(p, v);
@@ -553,7 +559,8 @@
     var key = p.id + '|' + st.area;
     if (rateCache.key !== st.ver) rateCache = { key: st.ver, map: new Map() };
     if (!rateCache.map.has(key)) {
-      var v = S.buildView(st.book, p, st.ledger, { area: st.area || '全部' }); var t = v.total; var ai = asOfIdx(v);
+      var v = p.id === st.planId && !st.start ? st.view : S.buildView(st.book, p, st.ledger, { area: st.area }), t = v.total; // 開いている表は、いま数えた物をそのまま使う
+      var ai = asOfIdx(v);
       rateCache.map.set(key, { r: ai < 0 ? null : cum(t.q, ai) / (t.plan || 1), lack: lackText(v) });
     }
     return rateCache.map.get(key);
@@ -583,7 +590,7 @@
     p.items.forEach(function (it) {
       if (!it.checks) { if (/要確認/.test(it.status || '')) out.push({ it: it, rows: [{ what: String(it.status).replace(/^要確認:/, ''), stores: [] }] }); return; }
       var groups = new Map();
-      Object.keys(it.checks).map(function (c) { return byCode.get(String(c)); }).filter(function (s) { return s && (!area || area === '全部' || s.area === area); })
+      Object.keys(it.checks).map(function (c) { return byCode.get(String(c)); }).filter(function (s) { return s && (!area || s.area === area); })
         .sort(function (a, b) { return a.order - b.order; }).forEach(function (s) {
           String(it.checks[s.code]).split(/[；／]/).forEach(function (x) { x = x.trim(); if (!/^要確認/.test(x)) return; x = x.replace(/^要確認[:：]?/, ''); if (!groups.has(x)) groups.set(x, []); groups.get(x).push(s.short); });
         });
@@ -646,14 +653,13 @@
     return '<p class="fix">' + text + '</p><p class="btns">' + (jans && jans.length ? '<button type="button" class="btn sm" data-copy="' + esc(jans.join(',')) + '">JAN を写す' + (jans.length > 1 ? '（' + jans.length + '品）' : '') + '</button>' : '') + '<button type="button" class="btn sm" data-jump="drop">「1 実績を入れる」へ</button></p>';
   }
   var TAKE = '「単品別店舗別実績」を、';
-  function soldOf(nodes) { return nodes.reduce(function (t, n) { return t + n.q.reduce(function (a, b) { return a + b; }, 0); }, 0); }
   /** 店1つの中身（計画が届いていない・実績が届いていない） */
   function storeHtml(code) {
     var v = st.view, np = v.noPlan.indexOf(code) >= 0, sl = v.silent.find(function (x) { return x.code === code; }), h = '';
     var nd = null; v.areas.forEach(function (a) { a.children.forEach(function (n) { if (n.code === code) nd = n; }); });
     if (sl) h += '<p>実績が届いていない日 ' + daysHtml(sl.days) + '</p><p class="nt">どの商品の数も、1つも届いていません（休みの日なら、このままで合っています）。</p>' + fixHtml('営業していた日なら、' + TAKE + '店舗「全て」でその日の分を取り直して入れます。');
     if (np) {
-      var q = nd ? soldOf([nd]) : 0;
+      var q = nd ? sum(nd.q) : 0;
       h += '<p>この商品群の<b>計画が届いていません</b>。消化率は出せないので、売れた数と前年比で見ます。</p><p>' + (v.asOf ? md(v.asOf) + ' まで 売れた ' + int(q) + ' 個' + (nd && nd.lySHas ? '・前年同日 ' + int(nd.lyS) + ' 個' + (nd.lyS ? '・前年比 ' + ratioHtml(q / nd.lyS) : '') : '') : '今年の実績はまだありません') + '</p><p class="fix">計画のある店なら、計画表にこの店の数を足すと、消化率も出ます。</p>';
     }
     return h;
@@ -759,7 +765,7 @@
         function (e) { b.state = 'ng'; b.err = e.message || String(e); });
     return b;
   }
-  var HEAVY = 480; // 商品 × シート。測って決めた（設計.md「待ちのハチ」）
+  var HEAVY = 600; // 商品 × シート。測って決めた（設計.md「待ちのハチ」）
   var dom = { key: '', panes: {}, css: {} }, xlStyle = null;
   /** 画面を1回描いてから次へ（本を作る間は画面が止まる＝その前に待ちのカードを出しておく。隠れた画面では描かれないので 80 ミリ秒で進む） */
   function painted() { return new Promise(function (res) { var t = setTimeout(res, 80); requestAnimationFrame(function () { requestAnimationFrame(function () { clearTimeout(t); res(); }); }); }); }
@@ -1046,17 +1052,17 @@
   function moveFrom(p) { var d = st.book.year + '-12-01'; return p.first_delivery && p.first_delivery < d ? p.first_delivery : d; } // 窓口の moveFrom_ と同じ
   /** 店×商品の いまの計画と残り（残り＝計画 − 売れた数。表の残数と同じ数） */
   function stockOf(it, code) {
-    if (!st.soldMap) { st.soldMap = new Map(); st.view.cats.forEach(function (c) { c.children.forEach(function (n) { n.children.forEach(function (x) { st.soldMap.set(n.item.jan + '|' + x.code, x.q.reduce(function (a, b) { return a + b; }, 0)); }); }); }); }
+    if (!st.soldMap) { st.soldMap = new Map(); st.view.cats.forEach(function (c) { c.children.forEach(function (n) { n.children.forEach(function (x) { st.soldMap.set(n.item.jan + '|' + x.code, sum(x.q)); }); }); }); }
     var pl = S.planOf(it, code); return { plan: pl, left: pl - (st.soldMap.get(it.jan + '|' + code) || 0) };
   }
   /** 持ち込む店の いまの計画と残り。よそのエリアの店は、着く表の数（計画の無い店の残りは出さない） */
   function stockTo(it, code) {
     var s = storeOf(code); if (!s || s.area === st.area) return stockOf(it, code);
-    var l = S.landOf(st.book0, { plan: st.planId, jan: it.jan, from: mv.from || anyStoreHere(), to: code, date: $('mvDate').value }), p = st.book.plans.find(function (x) { return x.id === l.plan.id; }), x = p.items.find(function (y) { return y.jan === l.item.jan; }), ap = S.planOf(x, code) ? 0 : S.areaPlanOf(x, s.area);
+    var l = S.landOf(st.book0, { plan: st.planId, jan: it.jan, from: mv.from || anyStoreHere(), to: code, date: $('mvDate').value }), p = planById(l.plan.id), x = p.items.find(function (y) { return y.jan === l.item.jan; }), ap = S.planOf(x, code) ? 0 : S.areaPlanOf(x, s.area);
     var out = { plan: ap || S.planOf(x, code), left: null, ap: !!ap, at: s.area + 'の「' + p.dept + ' ' + p.name + '」の表に入ります' };
     if (ap || !(out.plan > 0)) return out;
     var k = p.id + '|' + x.jan + '|' + s.area, v = mv.views.get(k); if (!v) { v = S.buildView(st.book, Object.assign({}, p, { items: [x] }), st.ledger, { area: s.area }); mv.views.set(k, v); }
-    var q = 0; v.cats.forEach(function (c) { c.children.forEach(function (n) { n.children.forEach(function (y) { if (y.code === String(code)) q += y.q.reduce(function (a, b) { return a + b; }, 0); }); }); });
+    var q = 0; v.cats.forEach(function (c) { c.children.forEach(function (n) { n.children.forEach(function (y) { if (y.code === String(code)) q += sum(y.q); }); }); });
     out.left = out.plan - q; return out;
   }
   function anyStoreHere() { return String(st.book.stores.find(function (s) { return s.area === st.area; }).code); }
@@ -1116,7 +1122,8 @@
   }
   function moveQty() { var v = $('mvQty').value.trim(); return /^\d{1,5}$/.test(v) ? Number(v) : 0; }
   function moveSay(html, ng) { $('mvMsg').innerHTML = html; $('mvMsg').classList.toggle('ng', !!ng); }
-  function moveText(m) { var p = st.book.plans.find(function (x) { return x.id === m.plan; }); var it = p && p.items.find(function (x) { return x.jan === m.jan; }); return (it ? it.name : m.name) + '　' + moveStore(m, 'out') + ' → ' + moveStore(m, 'in') + '　' + int(m.qty) + '個（' + md(m.date) + '）'; }
+  function moveItemOf(m) { var p = planById(m.plan); return p && p.items.find(function (x) { return x.jan === m.jan; }); }
+  function moveText(m) { var it = moveItemOf(m); return (it ? it.name : m.name) + '　' + moveStore(m, 'out') + ' → ' + moveStore(m, 'in') + '　' + int(m.qty) + '個（' + md(m.date) + '）'; }
   async function addMove() {
     if (mv.busy) return;
     var p = plan(), it = moveItem(), q = moveQty(), d = $('mvDate').value; var miss = null;
@@ -1151,7 +1158,7 @@
     $('mvList').hidden = !list.length; $('mvNone').hidden = !!list.length;
     if (!list.length) { $('tMoves').innerHTML = ''; return; }
     $('tMoves').innerHTML = '<thead><tr><th>移動日</th>' + (mv.all ? '<th>商品群</th><th>エリア</th>' : '') + '<th>商品</th><th>持ち出し → 持ち込み</th><th class="num">数</th><th>入れた日時</th><th></th></tr></thead><tbody>' + list.map(function (m) {
-      var p = st.book.plans.find(function (x) { return x.id === m.plan; }); var it = p && p.items.find(function (x) { return x.jan === m.jan; }); var why = st.moveBad.get(m.id);
+      var p = planById(m.plan), it = moveItemOf(m), why = st.moveBad.get(m.id);
       return '<tr><td>' + md(m.date) + '</td>' + (mv.all ? '<td>' + esc(p ? p.dept + ' ' + p.name : m.plan) + '</td><td>' + esc(moveArea(m) + (crosses(m) ? ' → ' + sideOf(m, 'in').area : '')) + '</td>' : '') + '<td>' + esc(it ? it.name : m.name) + (why ? '<span class="tag ng">数に入っていません: ' + esc(why) + '</span>' : '') + '</td>' +
         '<td><span class="mvk out">' + esc(moveStore(m, 'out')) + '</span> → <span class="mvk in">' + esc(moveStore(m, 'in')) + '</span></td><td class="num">' + int(m.qty) + '</td><td>' + esc(String(m.at || '').slice(5, 16).replace(/-/g, '/')) + (m.by ? '<span class="old">' + esc(m.mine ? '自分' : m.by) + '</span>' : '') + '</td>' +
         '<td class="act">' + (why ? '' : '<button type="button" class="btn sm" data-mvsee="' + esc(m.id) + '">表で見る</button> ') + (m.mine || isPO() ? '<button type="button" class="btn sm del" data-mvdel="' + esc(m.id) + '">取り消す</button>' : '') + '</td></tr>';
@@ -1245,11 +1252,10 @@
   }
   /** 移動の片方の店の升へ案内する（履歴に1つ積む＝「ひとつ前に戻る」で元の升へ） */
   async function goMove(m, side, from) {
-    var o = m && sideOf(m, side), p = o && st.book.plans.find(function (x) { return x.id === o.plan; }); if (!p) return;
+    var o = m && sideOf(m, side), p = o && planById(o.plan); if (!p) return;
     var area = o.area, a = from && from.isConnected ? from.getBoundingClientRect() : null, anim = !!(a && from.classList.contains('mvm')) && !still(), turn = ++mv.go; hideTip();
     if (from && from.hasAttribute('data-mvgo') && mv.from0) { a = mv.from0; anim = !still(); }
-    st.hist.push(snapshot()); if (st.hist.length > 50) st.hist.shift(); $('back').disabled = false; st.want = null;
-    if (st.planId !== p.id || st.area !== area) { st.dept = p.dept; st.planId = p.id; st.area = area; st.start = ''; st.sheet = 0; renderAll(); }
+    remember(); if (toTable(p, area)) renderAll();
     var b = getBook(p, area); if (b.state === 'busy') await b.promise;
     if (turn !== mv.go || b.state !== 'ok' || b.key !== bookKey(plan(), st.area)) return; // その間に別の所を選んだ
     var at = placeOf(b, m, side); if (!at) return;
@@ -1257,12 +1263,17 @@
       var tab = $('sheetTabs').querySelector('[data-sheet="' + at.sheet + '"]');
       if (anim && tab) { await fly(a, tab.getBoundingClientRect(), m, 'out'); if (turn !== mv.go) return; a = tab.getBoundingClientRect(); }
     }
-    st.sheet = at.sheet; renderViewer(b);
-    var td = cellAt(b, at.sheet, at.r, at.c); if (!td) return; showCell(td);
-    if (dom.panes[at.sheet].__parts) { var part = td.closest('.xlpart'); if (!part.__fit) fitPart(b, at.sheet, part); }
+    var td = openCell(b, at); if (!td) return;
     if (anim) { await fly(a, td.getBoundingClientRect(), m, 'in'); if (turn !== mv.go || !td.isConnected) return; }
     td.classList.remove('mvland'); void td.offsetWidth; td.classList.add('mvland'); setTimeout(function () { td.classList.remove('mvland'); }, 2600);
     var bt = td.querySelector('.mvm.' + side); if (bt) { bt.focus({ preventScroll: true }); showTip(bt); }
+  }
+  /** 升のあるシートを開いて、その升を見える所へ（無ければ null） */
+  function openCell(b, at) {
+    st.sheet = at.sheet; renderViewer(b);
+    var td = cellAt(b, at.sheet, at.r, at.c); if (!td) return null; showCell(td);
+    if (dom.panes[at.sheet].__parts) { var part = td.closest('.xlpart'); if (!part.__fit) fitPart(b, at.sheet, part); }
+    return td;
   }
   /** 升を、止めてある列と見出しに隠れない所（枠の中ほど）へ。画面の外なら表ごと見える所へ */
   function showCell(td) {
@@ -1345,7 +1356,7 @@
     if (find.ver !== st.ver) { find.ver = st.ver; find.stats.clear(); }
     var k = x.p.id + '|' + x.it.jan + '|' + a, s = find.stats.get(k); if (s) return s;
     var v = S.buildView(st.book, Object.assign({}, x.p, { items: [x.it] }), st.ledger, { area: a }), t = v.total;
-    s = { plan: t.plan, q: t.q.reduce(function (m, n) { return m + n; }, 0), asOf: v.asOf, miss: new Set(v.missDays.concat(v.lacks.length ? v.lacks[0].days : [])).size };
+    s = { plan: t.plan, q: sum(t.q), asOf: v.asOf, miss: new Set(v.missDays.concat(v.lacks.length ? v.lacks[0].days : [])).size };
     find.stats.set(k, s); return s;
   }
   function areaBtn(x, a) {
@@ -1371,17 +1382,14 @@
   function closeFind() { clearTimeout(find.timer); if ($('findPop').hidden) return; $('findPop').hidden = true; $('findQ').setAttribute('aria-expanded', 'false'); }
   /** 当たりのエリアを押した → その表の商品の行へ（履歴に1つ積む＝「ひとつ前に戻る」で元の所へ） */
   async function goItem(planId, jan, area) {
-    var p = st.book.plans.find(function (x) { return x.id === planId; }); if (!p) return;
+    var p = planById(planId); if (!p) return;
     var turn = ++mv.go; hideTip(); closeFind(); closeSide(); if ($('mvBox').hidden === false) mv.item = jan; // 店舗間移動の箱が開いていれば、その商品も選ぶ
-    st.hist.push(snapshot()); if (st.hist.length > 50) st.hist.shift(); $('back').disabled = false; st.want = null;
-    if (st.planId !== p.id || st.area !== area) { st.dept = p.dept; st.planId = p.id; st.area = area; st.start = ''; } else if (!$('mvBox').hidden) renderMove();
+    remember(); if (!toTable(p, area) && !$('mvBox').hidden) renderMove();
     st.sheet = 0; renderAll();
     var b = getBook(plan(), area); if (b.state === 'busy') { jumpTo('xlBar'); await b.promise; }
     if (turn !== mv.go || b.key !== bookKey(plan(), st.area)) return; // その間に別の所を選んだ
     var at = b.state === 'ok' ? b.res.at.row(jan) : null; if (!at) { jumpTo('concl'); return; }
-    st.sheet = at.sheet; renderViewer(b);
-    var td = cellAt(b, at.sheet, at.r, at.c); if (!td) { jumpTo('xlWrap'); return; } showCell(td);
-    if (dom.panes[at.sheet].__parts) { var part = td.closest('.xlpart'); if (!part.__fit) fitPart(b, at.sheet, part); }
+    var td = openCell(b, at); if (!td) { jumpTo('xlWrap'); return; }
     var tr = td.parentNode; document.querySelectorAll('#xlWrap tr.fdrow').forEach(function (x) { x.classList.remove('fdrow'); });
     void tr.offsetWidth; tr.classList.add('fdrow'); setTimeout(function () { tr.classList.remove('fdrow'); }, 6200);
     $('xlWrap').focus({ preventScroll: true });

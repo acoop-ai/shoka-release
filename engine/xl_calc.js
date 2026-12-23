@@ -204,6 +204,6 @@
     return { value: value };
   }
 
-  var api = { Calc: Calc, parse: parse, isErr: isErr, DIV0: DIV0 };
+  var api = { Calc: Calc, parse: parse, isErr: isErr, colIndex: colIndex };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.ShokaCalc = api;
 })(typeof window !== 'undefined' ? window : globalThis);
