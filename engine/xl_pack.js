@@ -5,6 +5,7 @@
   'use strict';
   var isNode = typeof module !== 'undefined' && module.exports;
   var Zip = isNode ? require('../vendor/zip.js') : root.YakuinZip;
+  var colIndex = (isNode ? require('./xl_calc.js') : root.ShokaCalc).colIndex;
 
   function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
   function escAttr(s) { return esc(s).replace(/"/g, '&quot;'); }
@@ -65,6 +66,30 @@
       '</worksheet>';
   }
 
+  function rangeOf(a, z) { var out = []; for (var i = a; i <= z; i++) out.push(i); return out; }
+  function clean(x) { return String(x || '').replace(/\s+x14ac:[A-Za-z]+="[^"]*"/g, ''); }
+  /** ひな形のシートを読む（中身は読まず、書式だけ） → { rows: 行→{ attrs, cells: 列→書式 }, cols: 列の幅, 頭と尻の設定 }。maxRow＝読む行の終わり（無ければ全部） */
+  function readTemplateSheet(xml, maxRow) {
+    var i = xml.indexOf('<sheetData>'), j = xml.indexOf('</sheetData>'); if (i < 0 || j < 0) return null;
+    var body = xml.slice(i + 11, j), rows = new Map(), re = /<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g, m;
+    while ((m = re.exec(body))) {
+      var r = Number(/\br="(\d+)"/.exec(m[1])[1]); if (maxRow && r > maxRow) continue;
+      var attrs = clean(m[1]).replace(/\s*\br="\d+"/, '').replace(/\s*\bspans="[^"]*"/, '').trim();
+      var cells = new Map(), rc = /<c r="([A-Z]+)\d+"(?: s="(\d+)")?[^>]*?(?:\/>|>[\s\S]*?<\/c>)/g, mc;
+      while ((mc = rc.exec(m[2] || ''))) cells.set(colIndex(mc[1]), mc[2] === undefined ? undefined : Number(mc[2]));
+      rows.set(r, { attrs: attrs ? ' ' + attrs : '', cells: cells });
+    }
+    var cols = [], colsXml = (/<cols>([\s\S]*?)<\/cols>/.exec(xml) || [])[1] || '', rcol = /<col\b([^>]*?)\/>/g, mcol;
+    while ((mcol = rcol.exec(colsXml))) cols.push({ min: Number(/min="(\d+)"/.exec(mcol[1])[1]), max: Number(/max="(\d+)"/.exec(mcol[1])[1]), attrs: mcol[1].replace(/\s*\b(min|max)="\d+"/g, '').trim() });
+    var pick = function (re2) { var x = re2.exec(xml); return x ? clean(x[0]) : ''; };
+    return {
+      rows: rows, cols: cols,
+      sheetPr: pick(/<sheetPr\b[\s\S]*?<\/sheetPr>|<sheetPr\b[^>]*\/>/), sheetFormatPr: pick(/<sheetFormatPr\b[^>]*\/>/),
+      phoneticPr: pick(/<phoneticPr\b[^>]*\/>/), printOptions: pick(/<printOptions\b[^>]*\/>/),
+      pageMargins: pick(/<pageMargins\b[^>]*\/>/), pageSetup: pick(/<pageSetup\b[^>]*\/>/), headerFooter: pick(/<headerFooter\b[^>]*\/>/)
+    };
+  }
+
   /** シート名を式・名前の中で使う形（いつも ' で囲む） */
   function qname(name) { return "'" + String(name).replace(/'/g, "''") + "'"; }
 
@@ -114,6 +139,6 @@
     return Zip.writeZip(files, { compress: opts.compress !== false, when: opts.when });
   }
 
-  var api = { pack: pack, sheetXml: sheetXml, Sst: Sst, colName: colName, ref: ref, qname: qname, esc: esc };
+  var api = { pack: pack, readTemplateSheet: readTemplateSheet, rangeOf: rangeOf, escAttr: escAttr, sheetXml: sheetXml, Sst: Sst, colName: colName, ref: ref, qname: qname, esc: esc };
   if (isNode) module.exports = api; else root.ShokaPack = api;
 })(typeof window !== 'undefined' ? window : globalThis);

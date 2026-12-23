@@ -23,45 +23,16 @@
   };
   var PAGE_ROWS = 47; // 1枚に入る行（見本の改ページと同じ見当）
   var PAGE_PT = PAGE_ROWS * 24; // 名前を改行して高くした行も数える
-  function rangeOf(a, b) { var out = []; for (var i = a; i <= b; i++) out.push(i); return out; }
-  var cn = P.colName;
-
-  function clean(x) { return String(x || '').replace(/\s+x14ac:[A-Za-z]+="[^"]*"/g, ''); }
+  var cn = P.colName, rangeOf = P.rangeOf;
 
   /** ひな形を読む → { styles, theme, area, store }（シートごとに 行→{attrs, cells: 列→書式}・列の幅・頭と尻の設定） */
   async function loadTemplate(bytes) {
     var zip = Zip.openZip(bytes);
     var td = new TextDecoder();
     var text = async function (n) { return td.decode(await zip.bytes(n)); };
-    function sheet(xml) {
-      var i = xml.indexOf('<sheetData>'), j = xml.indexOf('</sheetData>');
-      var rows = new Map(); var re = /<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g; var m;
-      var body = xml.slice(i + 11, j);
-      while ((m = re.exec(body))) {
-        var r = Number(/\br="(\d+)"/.exec(m[1])[1]);
-        var attrs = clean(m[1]).replace(/\s*\br="\d+"/, '').replace(/\s*\bspans="[^"]*"/, '');
-        var cells = new Map(); var rc = /<c r="([A-Z]+)\d+"(?: s="(\d+)")?\/>/g; var mc;
-        while ((mc = rc.exec(m[2] || ''))) cells.set(colIndex(mc[1]), mc[2] === undefined ? undefined : Number(mc[2]));
-        rows.set(r, { attrs: attrs ? ' ' + attrs.trim() : '', cells: cells });
-      }
-      var cols = []; var rcol = /<col\b([^>]*?)\/>/g; var mcol;
-      var colsXml = (/<cols>([\s\S]*?)<\/cols>/.exec(xml) || [])[1] || '';
-      while ((mcol = rcol.exec(colsXml))) {
-        var a = mcol[1];
-        cols.push({ min: Number(/min="(\d+)"/.exec(a)[1]), max: Number(/max="(\d+)"/.exec(a)[1]), attrs: a.replace(/\s*\b(min|max)="\d+"/g, '').trim() });
-      }
-      var pick = function (re2) { var x = re2.exec(xml); return x ? clean(x[0]) : ''; };
-      return {
-        rows: rows, cols: cols,
-        sheetPr: pick(/<sheetPr\b[\s\S]*?<\/sheetPr>|<sheetPr\b[^>]*\/>/),
-        sheetFormatPr: pick(/<sheetFormatPr\b[^>]*\/>/),
-        phoneticPr: pick(/<phoneticPr\b[^>]*\/>/), printOptions: pick(/<printOptions\b[^>]*\/>/),
-        pageMargins: pick(/<pageMargins\b[^>]*\/>/), pageSetup: pick(/<pageSetup\b[^>]*\/>/)
-      };
-    }
     return {
       styles: await text('xl/styles.xml'), theme: await text('xl/theme/theme1.xml'),
-      area: sheet(await text('xl/worksheets/sheet1.xml')), store: sheet(await text('xl/worksheets/sheet2.xml'))
+      area: P.readTemplateSheet(await text('xl/worksheets/sheet1.xml')), store: P.readTemplateSheet(await text('xl/worksheets/sheet2.xml'))
     };
   }
   /** ＭＳ Ｐ明朝の字の幅（em）の見積もり（ブラウザで全部の字を測った平均・2026-12-15） */
@@ -140,7 +111,6 @@
       var out = String(m.from) === String(code); return md(m.date) + ' ' + nameOf(out ? m.to : m.from) + (out ? 'へ' : 'から') + m.qty;
     }).join('・') + (ap ? '（エリアの計画に足した数）' : '（元の計画 ' + S.planBefore(it, code) + '）');
   }
-  function colIndex(s) { var n = 0; for (var i = 0; i < s.length; i++) n = n * 26 + (s.charCodeAt(i) - 64); return n; }
 
   var LEFT_LABEL = '送り込みの残り'; // 計の「残数」のすぐ下（本部向けの部品も同じ名前）
   var HL_COLS = { 23: 1, 24: 1 }; // ひな形の 消化率（W）・残数（X）の列。前年の消化率と差もこの列の書式を写す
@@ -153,7 +123,7 @@
     if (g < 24 + 2 * k) { var j = g - 24 - k; return j === 0 ? 32 : (j === k - 1 ? 39 : 33); }
     return g - 2 * k + 16;
   }
-  function md(iso) { return Number(iso.slice(5, 7)) + '/' + Number(iso.slice(8, 10)); }
+  var md = S.md;
   function rangeLabel(ds, next) { // next＝日の列の最初の日（同じ月なら見本と同じ「18-23」・違う月なら「11/1-11/30」）
     if (!ds.length) return '';
     var a = ds[0], b = ds[ds.length - 1];
@@ -161,14 +131,12 @@
     return md(a) + '-' + md(b);
   }
 
-  /** 店×商品×列の数を集める（画面と同じ決まり: 店に初めて納める日から・まだの日は空） */
+  /** 店×商品×列の数を、2つの形の Excel が使う形に並べる（数えるのは S.buildView の中の countCell だけ＝画面と同じ数） */
   function gather(planBook, plan, ledger, opts) {
     var v = S.buildView(planBook, plan, ledger, { area: opts.area, start: opts.start });
-    var nb = v.nb != null ? v.nb : (v.before ? 1 : 0);
-    var mDays = nb ? v.cols[0] : [];
-    var spans = v.cols.slice(nb ? 1 : 0); // 日の列（11月から売る物の「12月1日〜」のまとめも、ここの1列）
+    var mDays = v.nb ? v.cols[0] : [];
+    var spans = v.cols.slice(v.nb ? 1 : 0); // 日の列（11月から売る物の「12月1日〜」のまとめも、ここの1列）
     var days = spans.map(function (x) { return x[0]; });
-    var colsDays = [mDays].concat(spans);
     var storeBy = new Map(planBook.stores.map(function (s) { return [String(s.code), s]; }));
     var codes = v.stores.filter(function (c) { var s = storeBy.get(c); return s && s.area === opts.area; }) // 画面と同じ店
       .sort(function (a, b) { return storeBy.get(a).order - storeBy.get(b).order; });
@@ -182,53 +150,26 @@
     var asOf = v.asOf;
     var ly = (plan.lastyear && plan.lastyear.plan) || {};
     var hasLy = Object.keys(ly).length > 0; // 前年の計画がある商品群だけ、前年の列を出す
-    var flatDays = [].concat.apply(mDays, spans);
-    function sumCol(jan, code, ds, first) {
-      var q = 0, a = 0, any = false;
-      for (var i = 0; i < ds.length; i++) {
-        var d = ds[i];
-        if (!asOf || d > asOf) continue;
-        if (first && d < first) continue;
-        var got = ledger.get(d, jan, code, opts.area);
-        if (got === null) continue;
-        any = true; q += got[0]; a += got[1];
-      }
-      return any ? [q, a] : null;
-    }
-    // 列ごとの前年の日: まとめの列の途中までしか今年の実績が無いときは、前年もその日まで（今年と同じ日数で比べる・前年の列の和＝前年同日。PO 12/22）。先の列は前年の全部の日
-    var lyDays = colsDays.map(function (ds) { return asOf && ds.length && ds[0] <= asOf ? ds.filter(function (d) { return d <= asOf; }) : ds; });
-    function lyCol(jan, code, ds, first) {
-      var q = 0, any = false;
-      for (var i = 0; i < ds.length; i++) { if (first && ds[i] < first) continue; var got = ledger.get(S.lastYear(ds[i]), jan, code, opts.area); if (got) { any = true; q += got[0]; } }
-      return any ? q : null;
-    }
+    var none = [null].concat(spans.map(function () { return null; }));
+    var line = function (a) { return v.nb ? a : [null].concat(a); }; // まとめの列が無い表も、1つめの列はまとめの列の場所（空）
     var stores = codes.map(function (code) {
       var s = storeBy.get(code);
       var cells = new Map(); // jan → { blank, plan, q: [], a: [] }
       items.forEach(function (it) {
-        var blank = !!(it.blank && it.blank[code]);
-        var dl = (it.deliv && it.deliv[code]) || [];
-        var first = S.cellFrom(ledger, it, code, opts.area, v.begin); // 画面の buildView と同じ決まり
-        var cell = { blank: blank, plan: dl.length ? dl.reduce(function (t, x) { return t + x[1]; }, 0) : null, q: [], a: [], moved: dl.some(function (x) { return !!x[2]; }) };
+        var blank = !!(it.blank && it.blank[code]), dl = (it.deliv && it.deliv[code]) || [], c = v.counts.get(it.jan + '|' + code); // 閉店・取扱なしの所は c が無い
+        var cell = { blank: blank, plan: dl.length ? S.planOf(it, code) : null, moved: dl.some(function (x) { return !!x[2]; }), lyPlan: null, lySame: null, lyS: null, lyDay: null };
         cell.ap = !blank && cell.plan === null && S.areaPlanOf(it, opts.area) > 0; // エリアの合計の計画だけ（東北の進捗表・PO 12/21）
-        colsDays.forEach(function (ds, i) { var g = blank ? null : sumCol(it.jan, code, ds, first); cell.q[i] = g ? g[0] : null; cell.a[i] = g ? g[1] : null; });
-        // 計画も売れた数も無い店は空ける（画面の buildView と同じ）。0 と数えると、ほかの店が納品前でも計に 0 が出て「売れなかった」に見える（PO 12/22）
-        if (!(cell.plan > 0) && !cell.ap && !cell.q.some(function (x) { return !!x; })) { cell.q = cell.q.map(function () { return null; }); cell.a = cell.a.map(function () { return null; }); }
-        // 前年も、今年と同じ数え始めの日（first）から（PO 2026-12-23・0.6.6）
-        // 前年（画面と同じ決まり）: 前年の計画と前年の数の両方がある所だけ。前年同日まで＝同じ月日の列（今年の実績がある最後の日まで）の前年の数
-        cell.lyPlan = null; cell.lySame = null; cell.lyS = null;
-        var lp = !blank && ly[it.jan] && ly[it.jan][code];
-        if (lp) {
-          var lyAny = false, lyq = 0;
-          flatDays.forEach(function (d) { var got = ledger.get(S.lastYear(d), it.jan, code, opts.area); if (got) { lyAny = true; if (asOf && d <= asOf && (!first || d >= first)) lyq += got[0]; } });
-          if (lyAny) { cell.lyPlan = lp; cell.lySame = asOf ? lyq : null; }
-        }
-        // 前年の計画が無い商品群: 前年同日までの売れた数（計画か今年の売れた数がある所だけ・前年に行の無い所は空＝画面の buildView と同じ。PO 12/17）
-        if (!hasLy && !blank && ((cell.plan || 0) > 0 || cell.q.some(function (x) { return !!x; }) || cell.ap || noPlan.has(code))) cell.lyS = S.lySame(ledger, it.jan, code, opts.area, flatDays, asOf, first);
-        // 前年の日ごとの数（計の下の「前年」の行・PO 12/21）: 前年同日と同じ店×商品だけ（前年の計画がある商品群＝前年の計画と前年の数がある所・ほか＝計画か今年の売れた数がある所）。
-        //   列ごとに前年の同じ月日の和（今年の実績の最後の日より後も＝前年の進み方を先まで見せる）・前年の行が1日も無い列は空
-        cell.lyDay = null;
-        if (hasLy ? cell.lyPlan !== null : (!blank && ((cell.plan || 0) > 0 || cell.q.some(function (x) { return !!x; }) || cell.ap || noPlan.has(code)))) cell.lyDay = lyDays.map(function (ds) { return lyCol(it.jan, code, ds, first); });
+        // 計画も売れた数も無い店は空ける。0 と数えると、ほかの店が納品前でも計に 0 が出て「売れなかった」に見える（PO 12/22）
+        var on = cell.plan > 0 || cell.ap || !!(c && c.sold);
+        cell.q = c && on ? line(c.q) : none; cell.a = c && on ? line(c.a) : none;
+        // 前年の計画がある商品群: 前年の計画と前年の数の両方がある所だけ（lySame＝今年の実績の最後の日と同じ月日まで）
+        var lp = c && ly[it.jan] && ly[it.jan][code];
+        if (lp && c.lyAny) { cell.lyPlan = lp; cell.lySame = asOf ? c.lyS || 0 : null; }
+        // 前年の計画が無い商品群: 前年同日までの売れた数（計画か今年の売れた数がある所と、計画が1つも無い店だけ・PO 12/17）
+        var same = c && (on || noPlan.has(code));
+        if (!hasLy && same) cell.lyS = c.lyS;
+        // 前年の日ごとの数（計の下の「前年」の行・PO 12/21）: 前年同日と同じ店×商品だけ。先の列も出す＝前年の進み方を先まで見せる
+        if (hasLy ? cell.lyPlan !== null : same) cell.lyDay = line(c.ly);
         cells.set(it.jan, cell);
       });
       return { code: code, name: s.short, cells: cells };
@@ -573,6 +514,6 @@
       trace: sheets.map(function (s) { return { name: s.name, k: g.k, rows: Array.from(s.rows.entries()).map(function (x) { return [x[0], x[1].tpl]; }), fit: s.fit, tall: s.tall, fmt: s.fmt, colMap: s.colMap, hlNew: s.hlNew, hlFill: s.hlFill, hlArea: s.hlArea, center: s.center, lyCells: s.lyCells }; }), lyMode: g.lyMode };
   }
 
-  var api = { build: build, loadTemplate: loadTemplate, gather: gather, tplCol: tplCol, LEFT_LABEL: LEFT_LABEL };
+  var api = { build: build, loadTemplate: loadTemplate, gather: gather, LEFT_LABEL: LEFT_LABEL };
   if (isNode) module.exports = api; else root.ShokaFormSample = api;
 })(typeof window !== 'undefined' ? window : globalThis);

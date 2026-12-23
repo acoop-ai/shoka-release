@@ -27,64 +27,36 @@
   // 前年比（合計 ÷ 前年同日）: 100% 以上＝青・未満＝赤（3つの段の1つめと2つめに条件・しきいは表示の丸め 0.0% に合わせて 99.95%）
   var LYR_FMT = '[Red][<0.9995]0.0%;[Blue][>=0.9995]0.0%;0.0%';
   var MOVE_FMT = '+#,##0;-#,##0;0'; // 店舗間移動の数（個）
-  var cn = P.colName;
-
-  function fail(msg) { var e = new Error(msg); e.userMessage = msg; return e; }
-  function clean(x) { return String(x || '').replace(/\s+x14ac:[A-Za-z]+="[^"]*"/g, ''); }
-  function colIndex(s) { var n = 0; for (var i = 0; i < s.length; i++) n = n * 26 + (s.charCodeAt(i) - 64); return n; }
-  function escAttr(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
-  function rangeOf(a, z) { var out = []; for (var i = a; i <= z; i++) out.push(i); return out; }
+  var cn = P.colName, rangeOf = P.rangeOf;
 
   /** ひな形を読む → { styles, theme, rows（行→{attrs, cells: 列→書式}）, cols, totalCol, csCol, 頭と尻の設定 } */
   async function loadTemplate(bytes) {
-    var bad = function () { return fail('縦の形（シャンメリー進捗リストの形）のひな形ではありません。'); };
-    if (!bytes) throw fail('縦の形（シャンメリー進捗リストの形）のひな形がありません。');
+    var bad = function () { return S.fail('縦の形（シャンメリー進捗リストの形）のひな形ではありません。'); };
+    if (!bytes) throw S.fail('縦の形（シャンメリー進捗リストの形）のひな形がありません。');
     var zip = Zip.openZip(bytes);
     var td = new TextDecoder();
     var text = async function (n) { return td.decode(await zip.bytes(n)); };
     if (!zip.has('xl/worksheets/sheet1.xml') || !zip.has('xl/styles.xml') || !zip.has('xl/theme/theme1.xml')) throw bad();
     var xml = await text('xl/worksheets/sheet1.xml');
-    var i = xml.indexOf('<sheetData>'), j = xml.indexOf('</sheetData>');
-    if (i < 0 || j < 0) throw bad();
-    var rows = new Map(); var re = /<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g; var m;
-    var body = xml.slice(i + 11, j);
-    while ((m = re.exec(body))) {
-      var r = Number(/\br="(\d+)"/.exec(m[1])[1]);
-      if (r > T.codeN) continue; // 使うのは 1つめの塊と、2つめの塊の店の番号の行まで
-      var attrs = clean(m[1]).replace(/\s*\br="\d+"/, '').replace(/\s*\bspans="[^"]*"/, '').trim();
-      var cells = new Map(); var rc = /<c r="([A-Z]+)\d+"(?: s="(\d+)")?[^>]*?(?:\/>|>[\s\S]*?<\/c>)/g; var mc;
-      while ((mc = rc.exec(m[2] || ''))) cells.set(colIndex(mc[1]), mc[2] === undefined ? undefined : Number(mc[2]));
-      rows.set(r, { attrs: attrs ? ' ' + attrs : '', cells: cells });
-    }
-    var cols = []; var rcol = /<col\b([^>]*?)\/>/g; var mcol;
-    var colsXml = (/<cols>([\s\S]*?)<\/cols>/.exec(xml) || [])[1] || '';
-    while ((mcol = rcol.exec(colsXml))) {
-      var a = mcol[1];
-      cols.push({ min: Number(/min="(\d+)"/.exec(a)[1]), max: Number(/max="(\d+)"/.exec(a)[1]), attrs: a.replace(/\s*\b(min|max)="\d+"/g, '').trim() });
-    }
-    var pick = function (re2) { var x = re2.exec(xml); return x ? clean(x[0]) : ''; };
+    var sh = P.readTemplateSheet(xml, T.codeN); if (!sh) throw bad(); // 使うのは 1つめの塊と、2つめの塊の店の番号の行まで
+    var rows = sh.rows;
     // 形の確かめ（違うひな形を入れたら止める）: 見出しの行の右端＝合計の列・その右＝ＣＳ の列・実績の行は折りたたみの段
     var head = rows.get(T.head), buy = rows.get(T.buy), act = rows.get(T.act0);
     var totalCol = head ? Math.max.apply(null, Array.from(head.cells.keys()).concat([0])) : 0;
     var csCol = totalCol + 1;
     if (totalCol < STORE_COL + 1 || !buy || !buy.cells.has(csCol) || !act || !/outlineLevel=/.test(act.attrs) || !rows.has(T.gap) || !rows.has(T.codeN)) throw bad();
     var viewTag = /<sheetView\b([^>]*?)\/?>/.exec(xml);
-    return {
-      styles: await text('xl/styles.xml'), theme: await text('xl/theme/theme1.xml'),
-      rows: rows, cols: cols, totalCol: totalCol, csCol: csCol,
-      sheetPr: pick(/<sheetPr\b[\s\S]*?<\/sheetPr>|<sheetPr\b[^>]*\/>/),
-      viewAttrs: viewTag ? clean(viewTag[1]).replace(/\s*\btabSelected="[^"]*"/, '').trim() : 'workbookViewId="0"',
-      sheetFormatPr: pick(/<sheetFormatPr\b[^>]*\/>/),
-      phoneticPr: pick(/<phoneticPr\b[^>]*\/>/), printOptions: pick(/<printOptions\b[^>]*\/>/),
-      pageMargins: pick(/<pageMargins\b[^>]*\/>/), pageSetup: pick(/<pageSetup\b[^>]*\/>/).replace(/\s+r:id="[^"]*"/, ''),
-      headerFooter: pick(/<headerFooter\b[^>]*\/>/)
-    };
+    return Object.assign(sh, {
+      styles: await text('xl/styles.xml'), theme: await text('xl/theme/theme1.xml'), totalCol: totalCol, csCol: csCol,
+      viewAttrs: viewTag ? viewTag[1].replace(/\s+x14ac:[A-Za-z]+="[^"]*"/g, '').replace(/\s*\btabSelected="[^"]*"/, '').trim() : 'workbookViewId="0"',
+      pageSetup: sh.pageSetup.replace(/\s+r:id="[^"]*"/, '')
+    });
   }
 
   /** 書式（styles.xml）に、元の書式の表示形式だけ替えた物を足す（本ごとに作る・ひな形は替えない） */
   function Styles(xml) {
     var cx = /<cellXfs count="(\d+)">([\s\S]*?)<\/cellXfs>/.exec(xml);
-    if (!cx) throw fail('ひな形の書式が読めません。');
+    if (!cx) throw S.fail('ひな形の書式が読めません。');
     var xfs = cx[2].match(/<xf\b[^>]*\/>|<xf\b[^>]*>[\s\S]*?<\/xf>/g);
     var xfOf = function (s) { return xfs[s] || added[s - xfs.length] || xfs[0]; }; // 足した書式も元にできる
     var next = 164; var idRe = /numFmtId="(\d+)"/g; var mi;
@@ -94,7 +66,7 @@
     function withFmt(s, code) {
       var key = s + '|' + code; if (cache.has(key)) return cache.get(key);
       var id = next++;
-      fmts.push('<numFmt numFmtId="' + id + '" formatCode="' + escAttr(code) + '"/>');
+      fmts.push('<numFmt numFmtId="' + id + '" formatCode="' + P.escAttr(code) + '"/>');
       var x = xfOf(s).replace(/\bnumFmtId="\d+"/, 'numFmtId="' + id + '"');
       x = /\bapplyNumberFormat="/.test(x) ? x.replace(/\bapplyNumberFormat="\d"/, 'applyNumberFormat="1"') : x.replace(/^<xf\b/, '<xf applyNumberFormat="1"');
       var n = xfs.length + added.length; added.push(x); cache.set(key, n); return n;
@@ -181,8 +153,8 @@
     // 計画も売れた数も無い商品は出さない（計画 0 の商品で塊を空けない。PO 12/15）。店は、計画が無くても全店を出す（PO 12/23）
     var live = function (cell) { return !!cell && !cell.blank && ((cell.plan || 0) > 0 || cell.q.some(function (x) { return !!x; }) || !!cell.ap || cell.moved); }; // 全部よその店へ移した店も、移動の行を見せるため出す
     items = items.filter(function (it) { return g.stores.some(function (s) { return live(s.cells.get(it.jan)); }); });
-    if (!items.length) throw fail(opts.area + 'に、' + plan.name + 'の商品がありません。');
-    if (!g.stores.length) throw fail(opts.area + 'に、' + plan.name + 'を扱う店がありません。');
+    if (!items.length) throw S.fail(opts.area + 'に、' + plan.name + 'の商品がありません。');
+    if (!g.stores.length) throw S.fail(opts.area + 'に、' + plan.name + 'を扱う店がありません。');
     var sty = Styles(tpl.styles);
     var nS = g.stores.length;
     var COL = { st0: STORE_COL, stN: STORE_COL + nS - 1, tot: STORE_COL + nS, cs: STORE_COL + nS + 1, ly: STORE_COL + nS + 2, lyr: STORE_COL + nS + 3 }; // ly・lyr＝前年・前年比（PO 12/22）
