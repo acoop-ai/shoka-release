@@ -150,6 +150,44 @@
   }
   /** この1本が取り出した JAN（単品指定＋行のある JAN）。同じファイルを入れ直したとき、前に入れた分より増えたかを見る */
   function ownJans(rec) { var s = new Set(rec.asked || []); rec.facts.forEach(function (f) { s.add(f[0]); }); return Array.from(s); }
+  // ---------- 覚える実績と、数える実績（0.6.5・PO 2026-12-23「前に入れた実績も自動で数えるように」） ----------
+  // 窓口には、計画に無い商品も覚えておく。数えるのは、いまの計画の商品だけ（planView）。だから、後から計画に足した商品も、入れ直さずに数えられる。
+  var KEEP_EXTRA = 300, KEEP_CHARS = 350000; // 計画に無い商品がこれより多い・1日分がこれより大きい（窓口の上限 360,000 字の内側）帳票は、計画の商品だけを覚える
+  /** 計画の本の商品の JAN（旧JAN も） */
+  function planJansOf(book) {
+    var s = new Set();
+    (book && Array.isArray(book.plans) ? book.plans : []).forEach(function (p) { (p && Array.isArray(p.items) ? p.items : []).forEach(function (it) { s.add(it.jan); (Array.isArray(it.olds) ? it.olds : []).forEach(function (o) { s.add(String(o)); }); }); });
+    return s;
+  }
+  /** いまの計画の商品だけに絞った写し（元は変えない。元は src）。中身の印（hash）は読んだときの物のまま＝同じファイルは同じ印 */
+  function planView(rec, jans) {
+    var v = Object.assign({}, rec), last = '', on = false; v.src = rec;
+    v.facts = rec.facts.filter(function (f) { if (f[0] !== last) { last = f[0]; on = jans.has(last); } return on; }); // 行は JAN の順＝同じ JAN は続く
+    if (rec.asked) v.asked = rec.asked.filter(function (j) { return jans.has(j); });
+    v.names = {}; Object.keys(rec.names || {}).forEach(function (j) { if (jans.has(j)) v.names[j] = rec.names[j]; });
+    return v;
+  }
+  /** 窓口に覚える形: { rec, extra（計画に無い商品の数）, all（計画に無い商品も覚えるか） }。
+   *  計画に無い商品は、0 の行を省く（商品と店ごとに1行は残す＝取り出した印。無い行は 0 と数えるので、数は変わらない） */
+  function keepRec(rec, jans) {
+    var isJan = function (j) { return /^\d{8}(\d{5})?$/.test(j); }, seen = new Set(), shops = new Set(), extra = new Set();
+    var asked = rec.asked ? rec.asked.filter(isJan) : null; // 見出しが長いと、終わりが「（JAN）　他」になる。その1つは前の版と同じく落とす（見出しの印を、前に入れた帳票とそろえるため）
+    var facts = rec.facts.filter(function (f) {
+      if (jans.has(f[0])) { shops.add(f[1]); return true; }
+      if (!f[2] && !f[3] && seen.has(f[0]) && shops.has(f[1])) return false;
+      seen.add(f[0]); shops.add(f[1]); extra.add(f[0]); return true;
+    });
+    (asked || []).forEach(function (j) { if (!jans.has(j)) extra.add(j); });
+    var full = Object.assign({}, rec, { asked: asked, facts: facts });
+    if (extra.size <= KEEP_EXTRA && JSON.stringify(full).length <= KEEP_CHARS) return { rec: full, extra: extra.size, all: true };
+    var v = planView(Object.assign({}, rec, { asked: asked }), jans); delete v.src;
+    return { rec: v, extra: extra.size, all: false };
+  }
+  /** 同じファイルが入っているとき、覚えている分に無い商品の数（0.6.4 までに入れた物は、計画の商品だけを覚えている） */
+  function notKept(recs, rec) {
+    var had = new Set(), hit = false; recs.forEach(function (x) { if (x.hash !== rec.hash) return; hit = true; ownJans(x.src || x).forEach(function (j) { had.add(j); }); });
+    return hit ? ownJans(rec).filter(function (j) { return !had.has(j); }).length : 0;
+  }
   // 見出しの「単品指定」に無い商品の行がある帳票（2026-12-17 本番: 見出しは 99 品・行は 288 品）は、見出しが取り出した商品の全部を表していない。
   // その帳票の商品＝見出しの商品＋行のある商品＋同じ見出しの帳票で1日でも行があった商品（同じ取り出し方なら同じ商品を取り出している）。
   function askedKey(rec) { return rec.asked ? rec.asked.join(',') : ''; }
@@ -574,7 +612,7 @@
   /** 列 i までの累計 */
   function cum(arr, i) { var s = 0; for (var k = 0; k <= i; k++) s += arr[k]; return s; }
 
-  var api = { readActual: readActual, Ledger: Ledger, coversArea: coversArea, fillAreas: fillAreas, storesOf: storesOf, oldsOf: oldsOf, bookLabel: bookLabel, StoreIndex: StoreIndex, buildView: buildView, defaultStart: defaultStart, cum: cum, lySame: lySame, priceOf: priceOf, areaPlanOf: areaPlanOf, takenBy: takenBy,
+  var api = { readActual: readActual, Ledger: Ledger, coversArea: coversArea, fillAreas: fillAreas, planJansOf: planJansOf, planView: planView, keepRec: keepRec, notKept: notKept, storesOf: storesOf, oldsOf: oldsOf, bookLabel: bookLabel, StoreIndex: StoreIndex, buildView: buildView, defaultStart: defaultStart, cum: cum, lySame: lySame, priceOf: priceOf, areaPlanOf: areaPlanOf, takenBy: takenBy,
     applyMoves: applyMoves, moveTrouble: moveTrouble, movable: movable, planOf: planOf, planBefore: planBefore, countFrom: countFrom, cellFrom: cellFrom,
     normName: normName, addDays: addDays, lastYear: lastYear, daysBetween: daysBetween };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Shoka = api;
