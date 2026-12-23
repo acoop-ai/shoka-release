@@ -8,7 +8,8 @@
   'use strict';
   var C = window.APP_CONFIG || {};
   var S = window.Shoka, F = window.ShokaFormSample, FS = window.ShokaFormShan, BK = window.BumonBook, V = window.BumonView, X = window.YakuinXlsx;
-  var APP_BUILD = 'shoka-web-0.6.0'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
+  var APP_BUILD = 'shoka-web-0.6.2'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
+  var MB = window.Mitsubachi || null; // ミツバチの部品（_共通/ミツバチ の写し・直すのは正だけ）
   var SESSION_KEY = 'shoka-session-v1';
   // 表の形（PO 2026-12-21）: 店舗向け＝見本 3-1/3-2 の形（店ごとのシート）・本部向け＝バイヤーの進捗リストの縦の形。その人のブラウザが覚え、どの商品群も出力も同じ形
   var FORM_KEY = 'shoka-form-v1';
@@ -45,7 +46,30 @@
   function loadForm() { try { return localStorage.getItem(FORM_KEY) === 'hq' ? 'hq' : 'store'; } catch (_) { return 'store'; } }
   function saveForm(v) { try { localStorage.setItem(FORM_KEY, v); } catch (_) { /* 覚えられない端末では、開いている間だけ */ } }
   function formName(form) { return form === 'hq' ? '本部向け' : '店舗向け'; }
-  function busy(on, msg) { $('busy').hidden = !on; $('busyMsg').textContent = msg || ''; }
+  // ---------- 待ち（ミツバチの部品・0.6.1）: 0.3 秒を超えた待ちだけカードを出す。置き場の真ん中に寄せるのは部品 ----------
+  //   画面ぜんたい（開く・ログイン・出力）＝幕／表を作る間＝表の場所の真ん中／実績・計画の本を入れる間＝その欄の札／利用ガイド＝本文の真ん中。釦の中の字（移動しています…）には出さない
+  var busyH = null;
+  function plainWait(host, cls, text) { var p = document.createElement('p'); p.className = cls; p.textContent = text; host.appendChild(p); return { stage: function (t) { p.textContent = t; }, end: function () { if (p.parentNode) p.parentNode.removeChild(p); } }; }
+  function busy(on, msg) {
+    var v = $('busy');
+    if (on && busyH) { busyH.stage(msg || ''); return; } // 続きの待ちは同じカードの字だけ替える
+    if (busyH) { busyH.end(); busyH = null; }
+    v.textContent = ''; v.classList.remove('on'); v.hidden = !on;
+    if (!on) return;
+    if (MB) busyH = MB.wait(v, { text: msg || '読み込み中…', onShown: function () { v.classList.add('on'); } }); // カードが出るまでは透明の幕（押せないだけ）
+    else { v.classList.add('on'); busyH = plainWait(v, 'busybox', msg || '読み込み中…'); }
+  }
+  /** やり直せば直るエラーか（窓口につながらない・60 秒たっても返事が無い） */
+  function retryable(e) { return !!e && (e.code === 'TIMEOUT' || e.code === 'NET'); }
+  /** 幕に「もう一度」（again）と、もう1つの道（other）を出す。部品が無い端末では false＝呼んだ側が字で出す */
+  function busyRetry(title, text, again, otherLabel, other) {
+    if (!MB) return false;
+    busy(false); var v = $('busy'); v.hidden = false; v.classList.add('on');
+    MB.error(v, { title: title, text: text, retryLabel: 'もう一度', onRetry: function () { busy(false); again(); }, closeLabel: otherLabel, onClose: function () { busy(false); other(); } });
+    return true;
+  }
+  /** 欄の中の札（行の中・箱を作らない） */
+  function lineWait(host, text) { host.textContent = ''; return MB ? MB.wait(host, { text: text, place: 'inline' }) : plainWait(host, 'sumline', text); }
 
   // ---------- 窓口 ----------
   async function callGAS(action, data, requestId) {
@@ -83,13 +107,15 @@
   async function startSession(accessToken) {
     $('loginErr').textContent = '';
     busy(true, 'ログインしています…');
+    var err = null;
     try {
       var d = await callGAS('startSession', { accessToken: accessToken, withWorkspace: true });
       st.session = d.session;
       saveSession({ token: d.session, exp: d.expiresAt, principal: d.principal });
       afterLogin(d.principal, d.workspace);
-    } catch (e) { $('loginErr').textContent = e.message; }
+    } catch (e) { err = e; }
     finally { busy(false); }
+    if (err && !(retryable(err) && busyRetry('ログインできませんでした', err.message, function () { startSession(accessToken); }, '閉じる', function () { $('loginErr').textContent = err.message; }))) $('loginErr').textContent = err.message;
   }
   var clientId = '';
   var loginTimer = null;
@@ -120,10 +146,12 @@
     var s = loadSession();
     if (!s) return showLogin();
     st.session = s.token;
-    busy(true, '読み込み中…');
+    busy(true, '読み込み中…'); var err = null;
     try { var ws = await callGAS('getWorkspace', {}); afterLogin(s.principal, ws); }
-    catch (e) { if (e.code !== 'SESSION') showLogin(e.message); }
+    catch (e) { err = e; }
     finally { busy(false); }
+    if (!err || err.code === 'SESSION') return; // 期限切れは callGAS がログインの画面を出す
+    if (!(retryable(err) && busyRetry('開けませんでした', err.message, resume, 'ログインし直す', function () { showLogin(); }))) showLogin(err.message);
   }
   async function logout() { try { await callGAS('endSession', {}); } catch (_) { /* 札を捨てるだけでよい */ } forgetSession(); location.reload(); }
 
@@ -133,8 +161,9 @@
     st.tpl = {};
     (ws.templates || []).forEach(function (t) { if (TPL_AREAS.indexOf(t.area) >= 0 && typeof t.b64 === 'string') st.tpl[t.area] = { b64: t.b64, info: t.info || {} }; });
     tplCache = {}; books.clear();
-    var b = ws.plan;
-    st.ledger = new S.Ledger(Array.isArray(ws.recs) ? ws.recs : [], S.oldsOf(b)); st.ver++; // 旧JAN（計画の本の olds）の数も、その商品の数に足す
+    var b = ws.plan, recs = Array.isArray(ws.recs) ? ws.recs : [];
+    if (b && Array.isArray(b.stores)) S.fillAreas(recs, S.StoreIndex(b.stores)); // エリアの抜けた帳票は、数のある店のエリアの分として数える（0.6.2）
+    st.ledger = new S.Ledger(recs, S.oldsOf(b)); st.ver++; // 旧JAN（計画の本の olds）の数も、その商品の数に足す
     st.book0 = b && Array.isArray(b.plans) && Array.isArray(b.stores) ? b : null; // 元の計画の本。使うのは、店舗間移動を当てた st.book
     st.moves = Array.isArray(ws.moves) ? ws.moves : []; applyMoves(); // 前の窓口（0.3.x）は moves を返さない＝移動なし
     st.planInfo = ws.planInfo || null;
@@ -159,6 +188,7 @@
     }
     renderIntake();
     renderAll();
+    $('findQ').disabled = false; clearTimeout(find.prep); find.prep = setTimeout(prepFind, 1500); // 最初の表を先に出す（すぐ打たれたら、その場で作る）
   }
 
   // ---------- 取り込み（ブラウザで読む → 計画の商品だけを窓口へ） ----------
@@ -168,7 +198,7 @@
     if (!files.length || !st.book) return;
     if (adding) { $('intakeMsg').textContent = 'いま入れている途中です。終わってから、もう一度入れてください。'; return; }
     adding = true;
-    $('intakeMsg').textContent = '読んでいます…（' + files.length + '本）';
+    $('intakeMsg').textContent = ''; var iw = lineWait($('inWait'), '読んでいます…（' + files.length + '本）');
     var rows = []; var send = [];
     try {
       for (var i = 0; i < files.length; i++) {
@@ -193,7 +223,7 @@
       send.forEach(function (r) { var n = JSON.stringify(r.rec).length; if (g.length && (g.length >= PUT_MAX || size + n > PUT_MAX_CHARS)) { groups.push(g); g = []; size = 0; } g.push(r); size += n; });
       if (g.length) groups.push(g);
       for (var k = 0; k < groups.length; k++) {
-        $('intakeMsg').textContent = '窓口へ入れています…（' + (k + 1) + '/' + groups.length + '）';
+        iw.stage('窓口へ入れています…（' + (k + 1) + '/' + groups.length + '）');
         var grp = groups[k];
         try {
           var d = await callGAS('putActuals', { items: grp.map(function (r) { return r.rec; }) }, rid());
@@ -205,7 +235,7 @@
           st.ledger._index(); st.ver++;
         } catch (e) { grp.forEach(function (r) { r.state = '使わない'; r.note = '入れられませんでした（' + e.message + '）。もう一度入れてください。'; }); }
       }
-    } finally { adding = false; }
+    } finally { adding = false; iw.end(); }
     var counts = {};
     rows.forEach(function (r) { counts[r.state] = (counts[r.state] || 0) + 1; });
     var ul = $('batch'); ul.hidden = false;
@@ -227,12 +257,13 @@
     if (!isPO()) return;
     var r = st.ledger.recs.find(function (x) { return x.key === key; }); if (!r) return;
     if (!window.confirm(md(r.from) + ' の実績（' + r.name + '）を外します。外した物は記録に残り、ファイルを入れ直せば戻ります。外しますか？')) return;
-    $('intakeMsg').textContent = '外しています…';
+    $('intakeMsg').textContent = ''; var rw = lineWait($('inWait'), '外しています…');
     try {
       await callGAS('removeActual', { key: key }, rid());
       st.ledger.recs = st.ledger.recs.filter(function (x) { return x.key !== key; }); st.ledger._index(); st.ver++;
       $('intakeMsg').textContent = '1本外しました（入れ直せば戻ります）。';
     } catch (e) { $('intakeMsg').textContent = '外せませんでした（' + e.message + '）'; }
+    finally { rw.end(); }
     renderIntake(); renderAll();
   }
 
@@ -246,14 +277,14 @@
   }
   async function addBookFiles(list) {
     var files = Array.from(list || []); if (!files.length || !isPO()) return;
-    var out = [];
+    var out = []; $('adminMsg').textContent = ''; var aw = lineWait($('adminWait'), '入れています…');
     for (var i = 0; i < files.length; i++) {
       var f = files[i];
       try {
         if (/\.json$/i.test(f.name)) {
           var text = await f.text(); var b = JSON.parse(text);
           if (!b || !Array.isArray(b.plans) || !Array.isArray(b.stores)) throw new Error('計画の本の形ではありません');
-          $('adminMsg').textContent = '計画の本を入れています…';
+          aw.stage('計画の本を入れています…');
           await callGAS('replacePlan', { json: text, name: f.name }, rid());
           out.push('計画の本を入れ替えました（' + b.plans.length + ' 商品群）');
         } else if (/\.xlsx$/i.test(f.name)) {
@@ -261,14 +292,14 @@
           if (!area) throw new Error('ファイル名にエリア（首都圏・北関東）が入っていません');
           var bytes = new Uint8Array(await f.arrayBuffer());
           await F.loadTemplate(bytes); // 画面で開けるひな形か、先に確かめる
-          $('adminMsg').textContent = 'ひな形（' + area + '）を入れています…';
+          aw.stage('ひな形（' + area + '）を入れています…');
           await callGAS('replaceTemplate', { area: area, b64: bytesToB64(bytes), name: f.name, version: isoOf(new Date(f.lastModified || Date.now())) }, rid());
           out.push('ひな形（' + area + '）を入れ替えました');
         } else throw new Error('JSON（計画の本）か xlsx（ひな形）ではありません');
       } catch (e) { out.push(f.name + '：入れられませんでした（' + e.message + '）'); }
     }
-    $('adminMsg').textContent = out.join('・');
-    try { var ws = await callGAS('getWorkspace', {}); setWorkspace(ws); } catch (e) { $('adminMsg').textContent += '（読み直せませんでした: ' + e.message + '）'; }
+    $('adminMsg').textContent = out.join('・'); aw.stage('読み直しています…');
+    try { var ws = await callGAS('getWorkspace', {}); setWorkspace(ws); } catch (e) { $('adminMsg').textContent += '（読み直せませんでした: ' + e.message + '）'; } finally { aw.end(); }
   }
   async function loadLog() {
     var box = $('logBox'); box.textContent = '読んでいます…';
@@ -373,7 +404,7 @@
   }
   /** その1本に入っている、そのエリアの計画の商品。エリアの指定がある帳票は、そのエリアだけ */
   function takenIn(r, a, jans) {
-    if (r.areas && r.areas.indexOf(a) < 0) return [];
+    if (!S.coversArea(r, a)) return [];
     return areaItems(a).filter(function (x) { return S.takenBy(x.it, jans); });
   }
   var inBtn = null; // 一覧を開いている数字
@@ -650,14 +681,33 @@
     if (books.size > 12) books.delete(books.keys().next().value);
     var start = st.start || undefined, form = st.form; var t0 = performance.now();
     b.promise = tplFor(form, area)
-      .then(function (tpl) { return new Promise(function (res) { setTimeout(res, 0); }).then(function () { return formOf(form).build(st.book, p, st.ledger, { area: area, start: start, tpl: tpl }); }); })
+      .then(function (tpl) { return (heavyBook(p, area) ? painted() : new Promise(function (res) { setTimeout(res, 0); })).then(function () { return formOf(form).build(st.book, p, st.ledger, { area: area, start: start, tpl: tpl }); }); })
       .then(function (r) { b.res = r; b.buildMs = Math.round(performance.now() - t0); return BK.openWorkbook(r.bytes); })
       .then(function (wb) { b.views = viewsOf(wb); b.state = 'ok'; b.ms = Math.round(performance.now() - t0); },
         function (e) { b.state = 'ng'; b.err = e.message || String(e); });
     return b;
   }
+  var HEAVY = 480; // 商品 × シート。測って決めた（設計.md「待ちのハチ」）
   var dom = { key: '', panes: {}, css: {} }, xlStyle = null;
+  /** 画面を1回描いてから次へ（本を作る間は画面が止まる＝その前に待ちのカードを出しておく。隠れた画面では描かれないので 80 ミリ秒で進む） */
+  function painted() { return new Promise(function (res) { var t = setTimeout(res, 80); requestAnimationFrame(function () { requestAnimationFrame(function () { clearTimeout(t); res(); }); }); }); }
+  /** 作るのに 0.3 秒を超える見込みの本か（そのエリアの商品 × シートの数）。軽い本では出さない（ちらつかせない） */
+  function heavyBook(p, area) {
+    var its = itemsOf(p, area), has = new Set();
+    its.forEach(function (it) { Object.keys(it.deliv || {}).forEach(function (c) { var s = st.idx.byCode.get(c); if (s && s.area === area) has.add(c); }); });
+    return its.length * (has.size + 1) >= HEAVY;
+  }
+  var xlH = null, xlText = '';
+  function endXlWait() { if (xlH) xlH.end(); xlH = null; xlText = ''; $('xlWrap').classList.remove('waiting'); }
+  function waitViewer(text, heavy) {
+    if (xlH && xlText === text) return; // 同じ本の待ちは1つ
+    clearViewer(''); var wrap = $('xlWrap'); wrap.hidden = false; wrap.classList.add('waiting'); xlText = text;
+    var vis = window.innerHeight - wrap.getBoundingClientRect().top - 24; // 表の場所が画面の下で切れるときは、見えている高さの真ん中に
+    wrap.style.setProperty('--mb-place-min', (vis >= 170 && vis < 420 ? Math.round(vis) : Math.min(420, Math.round(window.innerHeight / 2))) + 'px');
+    xlH = MB ? MB.wait(wrap, { text: text, delay: heavy ? 0 : undefined }) : plainWait(wrap, 'empty', text);
+  }
   function clearViewer(msg) {
+    endXlWait();
     $('xlBar').hidden = true; $('xlCap').hidden = true;
     dom = { key: '', panes: {}, css: {} };
     var wrap = $('xlWrap'); wrap.innerHTML = msg ? '<p class="empty">' + esc(msg) + '</p>' : ''; wrap.hidden = !msg;
@@ -668,7 +718,7 @@
     var b = getBook(p, st.area);
     if (b.state === 'busy') {
       if (st.soft && dom.key) $('xlCap').textContent = '移動した数で表を作り直しています…'; // 前の表を出したまま待つ（画面が跳ねない）
-      else clearViewer(S.bookLabel(st.area, plan()) + 'の本を作っています…');
+      else waitViewer(S.bookLabel(st.area, plan()) + 'の表を作っています…', heavyBook(p, st.area));
       b.promise.then(function () { var q = plan(); if (q && b.key === bookKey(q, st.area)) showBook(q); });
       return;
     }
@@ -676,7 +726,7 @@
     renderViewer(b);
   }
   function renderViewer(b) {
-    var wrap = $('xlWrap'), views = b.views;
+    var wrap = $('xlWrap'), views = b.views; endXlWait();
     var want = st.want; st.want = null; hideTip();
     if (want && want.name) { var wi = views.sheets.findIndex(function (s) { return s.name === want.name; }); if (wi >= 0) st.sheet = wi; }
     var i = Math.max(0, Math.min(st.sheet, views.sheets.length - 1));
@@ -1140,8 +1190,108 @@
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && mv.tip) hideTip(); });
   }
 
+  // ---------- 商品を探す（PO 2026-12-23・ヘッダの欄。どのエリア・部門を見ていても、計画の本の全部の商品から探す） ----------
+  //   字の直し方＝_共通/探す欄 の写し（search-norm.js・search-words.js）。まだ読めていない間は、全角半角・かなカナだけをそろえて探す
+  //   当たり＝欄のすぐ下の一覧（商品 → エリアごとの 売れた数／計画・いつまで・まだ入っていない日）→ 押すと、その表の商品の行へ
+  var FIND_ALIAS = [['切餅', '切り餅', '切もち', '切りもち'], ['もち米', 'もち精米', 'もちごめ']]; // 年末商品だけの別の書き方
+  var FIND_MAX = 30;
+  var find = { book: null, rows: [], keys: new Map(), sn: false, timer: 0, q: '', stats: new Map(), ver: -1, turn: 0, prep: 0 };
+  function finder() {
+    var SN = window.SearchNorm; if (!SN || typeof SN.key !== 'function' || !SN.count().yomi) return null;
+    if (!find.sn) { SN.load({ alias: FIND_ALIAS }); find.sn = true; find.keys.clear(); }
+    return SN;
+  }
+  function plainKey(s) { return String(s || '').normalize('NFKC').toLowerCase().replace(/[ァ-ヶ]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0x60); }); }
+  /** 探される字: 名前・メーカー・JAN・旧JAN */
+  function hayOf(it) { return [it.name, it.maker, it.jan].concat(it.olds || []).filter(Boolean).join(' '); }
+  function keyFor(t) { var k = find.keys.get(t); if (k === undefined) { var SN = finder(); k = SN ? SN.key(t) : plainKey(t); find.keys.set(t, k); } return k; }
+  function findRows() {
+    if (find.book === st.book) return find.rows;
+    find.book = st.book; find.rows = [];
+    st.book.plans.forEach(function (p) { p.items.forEach(function (it) { var as = bookAreas().filter(function (a) { return itemsOf(p, a).indexOf(it) >= 0; }); if (as.length) find.rows.push({ p: p, it: it, areas: as, t: hayOf(it) }); }); });
+    return find.rows;
+  }
+  /** 探すための字を、手の空いた間に少しずつ作っておく（はじめて打ったときに待たせない） */
+  function prepFind() {
+    if (!st.book) return; var i = 0, later = window.requestIdleCallback || function (f) { return setTimeout(function () { f({ timeRemaining: function () { return 8; } }); }, 60); };
+    var turn = ++find.turn, tries = 0;
+    later(function step(dl) {
+      if (turn !== find.turn || !st.book) return;
+      if (!finder()) { if (++tries < 40) setTimeout(function () { later(step); }, 250); return; } // 部品がまだ読めていない
+      var rows = findRows(); do { for (var n = 0; n < 5 && i < rows.length; n++) keyFor(rows[i++].t); } while (i < rows.length && dl.timeRemaining() > 4);
+      if (i < rows.length) later(step);
+    });
+  }
+  /** その商品のエリアの数（表と同じ数え方＝buildView を1品だけで） */
+  function statOf(x, a) {
+    if (find.ver !== st.ver) { find.ver = st.ver; find.stats.clear(); }
+    var k = x.p.id + '|' + x.it.jan + '|' + a, s = find.stats.get(k); if (s) return s;
+    var v = S.buildView(st.book, Object.assign({}, x.p, { items: [x.it] }), st.ledger, { area: a }), t = v.total;
+    s = { plan: t.plan, q: t.q.reduce(function (m, n) { return m + n; }, 0), asOf: v.asOf, miss: v.missDays.length };
+    find.stats.set(k, s); return s;
+  }
+  function areaBtn(x, a) {
+    var s = statOf(x, a);
+    return '<button type="button" class="fa" data-fp="' + esc(x.p.id) + '" data-fj="' + esc(x.it.jan) + '" data-fa="' + esc(a) + '"><span class="l1"><b>' + esc(a) + '</b>' + (s.miss ? '<em>未 ' + s.miss + '日</em>' : '') + '<span class="rt">' + (s.asOf && s.plan ? pct(s.q / s.plan) : '—') + '</span></span>' +
+      '<span class="l2">' + (s.asOf ? '売れた ' + int(s.q) + ' ／ 計画 ' + int(s.plan) + '・' + md(s.asOf) + 'まで' : '計画 ' + int(s.plan) + '・実績はまだ') + '</span></button>';
+  }
+  function runFind(raw) {
+    raw = String(raw || '').trim(); find.q = raw;
+    if (!raw || !st.book) { closeFind(); return; }
+    var SN = finder(), Q = SN ? SN.terms(raw) : plainKey(raw).split(/\s+/).filter(Boolean);
+    var got = Q.length ? findRows().filter(function (x) { var k = keyFor(x.t); return SN ? SN.hit(k, Q) : Q.every(function (w) { return k.indexOf(w) >= 0; }); }) : [];
+    var here = function (x) { return x.areas.indexOf(st.area) >= 0 ? 0 : 1; };
+    got = got.map(function (x, i) { return [here(x), i, x]; }).sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; }).map(function (x) { return x[2]; }); // いま見ているエリアの商品を先に
+    var more = got.length - FIND_MAX;
+    $('findCnt').textContent = got.length ? got.length + '件' + (more > 0 ? '（はじめの ' + FIND_MAX + '件。字を足すと絞れます）' : '') + '・エリアを押すと、その表の商品の行へ' : '「' + raw + '」の商品は、計画の本にありません';
+    $('findList').innerHTML = got.slice(0, FIND_MAX).map(function (x) {
+      return '<li><div class="fn"><b>' + esc(x.it.name) + '</b><span>' + esc(x.it.jan) + (x.it.olds && x.it.olds.length ? '（旧 ' + esc(x.it.olds.join('・')) + '）' : '') + (x.it.maker ? '・' + esc(x.it.maker) : '') + '</span><span>' + esc(x.p.dept + ' ' + x.p.name) + '</span></div><div class="fas">' + x.areas.map(function (a) { return areaBtn(x, a); }).join('') + '</div></li>';
+    }).join('');
+    var pop = $('findPop'), r = $('findQ').getBoundingClientRect(); pop.hidden = false; $('findList').scrollTop = 0; $('findQ').setAttribute('aria-expanded', 'true');
+    pop.style.left = Math.max(8, Math.min(r.left, document.documentElement.clientWidth - pop.offsetWidth - 8)) + 'px';
+  }
+  function closeFind() { clearTimeout(find.timer); if ($('findPop').hidden) return; $('findPop').hidden = true; $('findQ').setAttribute('aria-expanded', 'false'); }
+  /** 当たりのエリアを押した → その表の商品の行へ（履歴に1つ積む＝「ひとつ前に戻る」で元の所へ） */
+  async function goItem(planId, jan, area) {
+    var p = st.book.plans.find(function (x) { return x.id === planId; }); if (!p) return;
+    var turn = ++mv.go; hideTip(); closeFind(); closeSide(); if ($('mvBox').hidden === false) mv.item = jan; // 店舗間移動の箱が開いていれば、その商品も選ぶ
+    st.hist.push(snapshot()); if (st.hist.length > 50) st.hist.shift(); $('back').disabled = false; st.want = null;
+    if (st.planId !== p.id || st.area !== area) { st.dept = p.dept; st.planId = p.id; st.area = area; st.start = ''; } else if (!$('mvBox').hidden) renderMove();
+    st.sheet = 0; renderAll();
+    var b = getBook(plan(), area); if (b.state === 'busy') { jumpTo('xlBar'); await b.promise; }
+    if (turn !== mv.go || b.key !== bookKey(plan(), st.area)) return; // その間に別の所を選んだ
+    var at = b.state === 'ok' ? b.res.at.row(jan) : null; if (!at) { jumpTo('concl'); return; }
+    st.sheet = at.sheet; renderViewer(b);
+    var td = cellAt(b, at.sheet, at.r, at.c); if (!td) { jumpTo('xlWrap'); return; } showCell(td);
+    if (dom.panes[at.sheet].__parts) { var part = td.closest('.xlpart'); if (!part.__fit) fitPart(b, at.sheet, part); }
+    var tr = td.parentNode; document.querySelectorAll('#xlWrap tr.fdrow').forEach(function (x) { x.classList.remove('fdrow'); });
+    void tr.offsetWidth; tr.classList.add('fdrow'); setTimeout(function () { tr.classList.remove('fdrow'); }, 6200);
+    $('xlWrap').focus({ preventScroll: true });
+  }
+  function wireFind() {
+    var q = $('findQ'), pop = $('findPop');
+    // 日本語を打っている途中（変換の前）も探す。終わりに残るローマ字1〜2字（おみk）は外して探す
+    q.addEventListener('input', function (e) { var v = q.value; if (e.isComposing) v = v.replace(/([^\x00-\x7f])[a-zａ-ｚ]{1,2}$/i, '$1'); clearTimeout(find.timer); find.timer = setTimeout(function () { runFind(v); }, 120); });
+    q.addEventListener('focus', function () { if (q.value.trim() && pop.hidden) runFind(q.value); });
+    var btns = function () { return Array.from(pop.querySelectorAll('.fa')); };
+    q.addEventListener('keydown', function (e) {
+      if (e.isComposing || e.keyCode === 229) return; // 変換を決める Enter
+      if (e.key === 'Enter') { e.preventDefault(); if (find.q !== q.value.trim() || pop.hidden) runFind(q.value); var l = btns(), same = l.filter(function (b) { return b.getAttribute('data-fa') === st.area; }); if (l.length) (same[0] || l[0]).focus(); }
+      else if (e.key === 'ArrowDown') { var b = btns()[0]; if (b) { e.preventDefault(); b.focus(); } }
+      else if (e.key === 'Escape') { if (!pop.hidden) { e.preventDefault(); closeFind(); } }
+    });
+    pop.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') { closeFind(); q.focus(); return; }
+      var d = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 0; if (!d) return;
+      var l = btns(), i = l.indexOf(document.activeElement); if (i < 0) return; e.preventDefault(); if (i + d < 0) q.focus(); else if (l[i + d]) l[i + d].focus();
+    });
+    pop.addEventListener('click', function (e) { var b = e.target.closest('.fa'); if (b) goItem(b.getAttribute('data-fp'), b.getAttribute('data-fj'), b.getAttribute('data-fa')); });
+    document.addEventListener('click', function (e) { if (!pop.hidden && !e.target.closest('#findPop, #findBox')) closeFind(); });
+    window.addEventListener('resize', closeFind);
+  }
+
   function wire() {
-    wireMove();
+    wireMove(); wireFind();
     var drop = $('drop'); var file = $('file');
     $('pick').onclick = function (e) { e.stopPropagation(); file.click(); };
     drop.onclick = function () { file.click(); };
@@ -1286,19 +1436,27 @@
     var s = $(id); if (!s) return; var body = guideBody();
     body.scrollTop = body.scrollTop + s.getBoundingClientRect().top - body.getBoundingClientRect().top - 8; guideSpy(id);
   }
+  /** 利用ガイドのいちばん下: 待つ間のハチの絵を選ぶ所（画面の側で足す＝窓口は変えない） */
+  function addBeePick(body) {
+    if (!MB) return;
+    var s = document.createElement('section'); s.id = 'g-bee'; var h = document.createElement('h3'); h.textContent = '待つ間のハチの絵'; var p = document.createElement('p'); p.textContent = '読み込みが長いときに出るハチの絵を選べます。選びは、この PC が覚えます。'; var d = document.createElement('div'); d.id = 'beePick';
+    s.appendChild(h); s.appendChild(p); s.appendChild(d); body.insertBefore(s, body.querySelector('.g-ai')); MB.picker(d, { label: 'ハチの絵' });
+  }
   async function loadGuide() {
     var body = guideBody(); var who = st.principal ? st.principal.email + '|' + st.principal.role : '';
     if (!who) { body.innerHTML = '<p class="gwait">ログインすると、利用ガイドが開きます。</p>'; $('guideNav').innerHTML = ''; return false; }
     if (guide.loadedFor === who || guide.busy) return true;
-    guide.busy = true; body.innerHTML = '<p class="gwait">利用ガイドを読んでいます…</p>'; $('guideNav').innerHTML = '';
+    guide.busy = true; body.innerHTML = ''; $('guideNav').innerHTML = ''; var gw = MB ? MB.wait(body, { text: '利用ガイドを読んでいます…' }) : plainWait(body, 'gwait', '利用ガイドを読んでいます…');
     try {
       var d = await callGAS('getGuide', {});
-      body.innerHTML = ''; body.appendChild(sanitizeGuide(d.html));
+      gw.end(); body.innerHTML = ''; body.appendChild(sanitizeGuide(d.html)); addBeePick(body);
       if (d.title) $('g-title').textContent = d.title;
       $('guideNav').innerHTML = guideSecs().map(function (s) { var h = s.querySelector('h3'); return h ? '<a href="#' + esc(s.id) + '" data-g="' + esc(s.id) + '">' + esc(h.textContent) + '</a>' : ''; }).join('');
       guide.loadedFor = who; guideSpy(); return true;
     } catch (e) {
-      body.innerHTML = '<p class="gwait">利用ガイドを開けませんでした: ' + esc(e.message || e) + '</p><p><button type="button" class="btn sm" id="guideRetry">もう一度</button></p>';
+      gw.end(); body.innerHTML = '';
+      if (MB && retryable(e)) MB.error(body, { title: '利用ガイドを開けませんでした', text: e.message, retryLabel: 'もう一度', onRetry: function () { loadGuide(); } });
+      else body.innerHTML = '<p class="gwait">利用ガイドを開けませんでした: ' + esc(e.message || e) + '</p><p><button type="button" class="btn sm" id="guideRetry">もう一度</button></p>';
       return false;
     } finally { guide.busy = false; }
   }

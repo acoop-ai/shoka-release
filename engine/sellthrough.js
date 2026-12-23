@@ -81,21 +81,30 @@
     m = /単品指定:([^\]]*)/.exec(h3);
     var asked = m ? m[1].split('、').map(function (x) { return x.trim(); }).filter(Boolean) : null;
     m = /店舗指定:(.*?)\]/.exec(h3);
-    var areas = null;
+    var areas = null, shops = '';
     if (m) {
-      var g1 = /グループ[１1]:([^)]*)/.exec(m[1]);
-      if (g1 && g1[1].indexOf('全て') < 0) areas = g1[1].split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+      var group = function (re) { var x = re.exec(m[1]); return x && x[1].indexOf('全て') < 0 ? x[1].split(',').map(function (y) { return y.trim(); }).filter(Boolean) : null; };
+      areas = group(/グループ1:([^)]*)/);
+      var g2 = group(/グループ2:([^)]*)/), areaNames = new Set(); (storeIndex.byCode || new Map()).forEach(function (s) { areaNames.add(s.area); });
+      if (g2 && g2.length && g2.every(function (a) { return areaNames.has(a); })) areas = g2; // グループ2 でエリアを選んだ帳票（東北＝北東北・宮城・山形 など）は、そのエリアの分だけ
+      var g3 = /店舗:([^)]*)/.exec(m[1]); if (g3 && g3[1].trim() && g3[1].indexOf('全て') < 0) shops = g3[1]; // 店を選んで取った帳票
     }
     var cols = [];
     for (var c = 1; c <= g.maxCol; c++) if (v(6, c) === '売上数量') cols.push({ name: String(v(5, c) || '').trim(), cq: c, ca: c + 1 });
     if (!cols.length) throw fail('6行めに「売上数量」の見出しがありません。');
-    // 店舗指定のグループの名前が店のエリアの名前でない（「東北」など）ときは、列の店のエリアをその帳票のエリアにする（東北 3 エリア・2026-12-21）
-    if (areas && storeIndex.byCode) {
+    // 店舗指定のグループの名前が店のエリアの名前でない（「東北」「全て」など）ときは、列の店のエリアをその帳票のエリアにする（東北 3 エリア・2026-12-21・「全て」は 2026-12-23）
+    if (storeIndex.byCode) {
       var known = new Set(); storeIndex.byCode.forEach(function (s) { known.add(s.area); });
-      if (areas.some(function (a) { return !known.has(a); })) {
+      if (!areas || areas.some(function (a) { return !known.has(a); })) {
         var colAreas = [];
         cols.forEach(function (col) { var cd = col.name === '総合計' ? null : storeIndex.codeOf(col.name); var s = cd && storeIndex.byCode.get(cd); if (s && colAreas.indexOf(s.area) < 0) colAreas.push(s.area); });
-        areas = colAreas.length ? colAreas : null;
+        areas = colAreas; // 分かる店が1つも無い帳票は、どのエリアの分でもない（空のまま＝ほかの帳票の数を 0 で隠さない）
+      }
+      // 店を選んで取った帳票は使わない: 帳票に無い店を「売れていない（0）」と数えて、先に入っている正しい数を消してしまう（2026-12-23）。エリアの全部の店を選んだ物は使う
+      if (shops) {
+        var picked = new Set(); shops.split(',').forEach(function (x) { var cd = storeIndex.codeOf(x.replace(/^\s*\d+\s*:/, '').trim()); if (cd) picked.add(cd); });
+        var lack = !areas; storeIndex.byCode.forEach(function (s, cd) { if (areas && areas.indexOf(s.area) >= 0 && !(s.closed && s.closed <= from) && !picked.has(cd)) lack = true; });
+        if (lack) throw fail('店を選んで取った帳票です。入れるとほかの店が 0 になるので使いません。店舗は「全て」で取ってください。');
       }
     }
     var facts = []; var unmapped = new Set(); var names = {};
@@ -119,6 +128,17 @@
   }
 
   // ---------- 入れた実績の束 ----------
+  /** その帳票が、そのエリアの分を持つか（エリアを渡さない・エリアの決まっていない帳票は、どのエリアでも） */
+  function coversArea(rec, area) { return !area || !rec.areas || rec.areas.indexOf(area) >= 0; }
+  /** 窓口から読んだ帳票のエリアが空（0.6.1 までに「全て」で取って入れた物）なら、数のある店のエリアにする。空のままだと、どのエリアにも数えない */
+  function fillAreas(recs, storeIndex) {
+    recs.forEach(function (rec) {
+      if (!rec || !Array.isArray(rec.areas) || rec.areas.length) return;
+      var as = []; (rec.facts || []).forEach(function (f) { var s = storeIndex.byCode.get(String(f[1])); if (s && as.indexOf(s.area) < 0) as.push(s.area); });
+      rec.areas = as;
+    });
+    return recs;
+  }
   // rec = readActual の結果＋{ name, size, added（入れた時刻）}
   // olds: Map(JAN → [同じ商品の別の JAN]) ＝計画の本の商品の olds（旧JAN・PO 2026-12-21）。get は旧JAN の数も足して返す
   function Ledger(recs, olds) { this.recs = (recs || []).slice(); this.olds = olds || new Map(); this._index(); }
@@ -198,7 +218,7 @@
   /** その日×商品で、そのエリアを含むファイルのうち処理日時のいちばん新しい物（エリアを渡さなければ、どのエリアでも） */
   Ledger.prototype.recFor = function (date, jan, area) {
     var bd = this.byDay.get(date); var l = bd ? bd.get(jan) : null; if (!l) return null;
-    for (var i = 0; i < l.length; i++) if (!area || !l[i].areas || l[i].areas.indexOf(area) >= 0) return l[i];
+    for (var i = 0; i < l.length; i++) if (coversArea(l[i], area)) return l[i];
     return null;
   };
   /** その日×商品の実績が、そのエリアの分で入っているか（エリアを渡さなければ、どのエリアでも） */
@@ -206,7 +226,7 @@
   /** その日に、そのエリアを含む実績が1本でも入っているか */
   Ledger.prototype.hasDay = function (date, area) {
     var bd = this.byDay.get(date); if (!bd) return false; if (!area) return true;
-    var hit = false; bd.forEach(function (l) { if (!hit) for (var i = 0; i < l.length; i++) if (!l[i].areas || l[i].areas.indexOf(area) >= 0) { hit = true; break; } });
+    var hit = false; bd.forEach(function (l) { if (!hit) for (var i = 0; i < l.length; i++) if (coversArea(l[i], area)) { hit = true; break; } });
     return hit;
   };
   /** この1本が取り出した JAN の集まり（行が無い商品＝その日は売れていない も入る） */
@@ -380,6 +400,33 @@
     if (cut && cut > s) s = cut;
     return s > end ? end : s;
   }
+  /** 計画の本のその商品群の店に無いが、売れた数のある店 → [{ code, area, q }]（店の並びの順・begin〜end・その店のエリアの帳票だけ） */
+  function soldOutside(planBook, plan, ledger, area, begin, end) {
+    var has = new Set(plan.stores.map(String)), days = daysBetween(begin, end), out = [];
+    planBook.stores.forEach(function (s) {
+      var code = String(s.code); if (has.has(code) || (area && area !== '全部' && s.area !== area)) return;
+      var q = 0;
+      plan.items.forEach(function (it) {
+        if (it.blank && it.blank[code]) return;
+        days.forEach(function (d) { var got = ledger.get(d, it.jan, code, s.area); if (got) q += got[0]; });
+      });
+      if (q) out.push({ code: code, area: s.area, q: q });
+    });
+    var order = new Map(planBook.stores.map(function (s) { return [String(s.code), s.order]; }));
+    return out.sort(function (a, b) { return order.get(a.code) - order.get(b.code); });
+  }
+  /** 表に出す店＝商品群の店＋エリアの合計だけの計画で、計画表に列が無いのに売れた店（0.6.2）。
+   *  エリアの合計の計画は「エリアの全部の店で売る数」＝どの店で売れてもエリアの計に入れる。店ごとの計画の商品群は、計画の店だけのまま */
+  function storesOf(planBook, plan, ledger, area, begin, end) {
+    var codes = plan.stores.map(String), ap = new Set();
+    plan.items.forEach(function (it) { Object.keys(it.area_plan || {}).forEach(function (a) { if (areaPlanOf(it, a) > 0) ap.add(a); }); });
+    if (!ap.size) return codes;
+    var more = soldOutside(planBook, plan, ledger, area, begin, end).filter(function (x) { return ap.has(x.area); });
+    if (!more.length) return codes;
+    var order = new Map(planBook.stores.map(function (s) { return [String(s.code), s.order]; }));
+    more.forEach(function (x) { var at = codes.findIndex(function (c) { return order.get(c) > order.get(x.code); }); codes.splice(at < 0 ? codes.length : at, 0, x.code); });
+    return codes;
+  }
   function buildView(planBook, plan, ledger, opts) {
     opts = opts || {};
     var stores = new Map(planBook.stores.map(function (s) { return [String(s.code), s]; }));
@@ -397,7 +444,8 @@
     var nb = bcols.length; // まとめの列の数（0〜2）
     var cols = bcols.concat(days.map(function (d) { return [d]; }));
     var n = cols.length;
-    var codes = plan.stores.filter(function (c) { var s = stores.get(c); return s && (!opts.area || opts.area === '全部' || s.area === opts.area); });
+    var all = storesOf(planBook, plan, ledger, opts.area, begin, end);
+    var codes = all.filter(function (c) { var s = stores.get(c); return s && (!opts.area || opts.area === '全部' || s.area === opts.area); });
     var janSet = plan.items.map(function (it) { return it.jan; });
     var areaKey = opts.area && opts.area !== '全部' ? opts.area : null; // 1つのエリアの表＝そのエリアを含む実績だけを見る（東北と北関東を別に取り出す・PO 2026-12-21）
     var areaList = []; codes.forEach(function (c) { var a = stores.get(c).area; if (areaList.indexOf(a) < 0) areaList.push(a); });
@@ -504,12 +552,12 @@
     // 前年の実績が入っていない日（今年はこの商品群の実績がある日のうち、前年の同じ月日にこの商品群の実績が1本も無い日・asOf まで）
     var lyMissDays = [];
     if (asOf) cols.forEach(function (ds) { ds.forEach(function (d) { if (d <= asOf && planHasAt(d) && !planHasAt(lastYear(d))) lyMissDays.push(d); }); });
-    return { cols: cols, before: before, nb: nb, asOf: asOf, begin: begin, end: end, start: start, cats: cats, areas: areaNodes, total: total, notAsked: notAsked, missDays: Object.keys(missDays).sort(), lyMissDays: lyMissDays };
+    return { stores: all, cols: cols, before: before, nb: nb, asOf: asOf, begin: begin, end: end, start: start, cats: cats, areas: areaNodes, total: total, notAsked: notAsked, missDays: Object.keys(missDays).sort(), lyMissDays: lyMissDays };
   }
   /** 列 i までの累計 */
   function cum(arr, i) { var s = 0; for (var k = 0; k <= i; k++) s += arr[k]; return s; }
 
-  var api = { readActual: readActual, Ledger: Ledger, oldsOf: oldsOf, bookLabel: bookLabel, StoreIndex: StoreIndex, buildView: buildView, defaultStart: defaultStart, cum: cum, lySame: lySame, priceOf: priceOf, areaPlanOf: areaPlanOf, takenBy: takenBy,
+  var api = { readActual: readActual, Ledger: Ledger, coversArea: coversArea, fillAreas: fillAreas, soldOutside: soldOutside, oldsOf: oldsOf, bookLabel: bookLabel, StoreIndex: StoreIndex, buildView: buildView, defaultStart: defaultStart, cum: cum, lySame: lySame, priceOf: priceOf, areaPlanOf: areaPlanOf, takenBy: takenBy,
     applyMoves: applyMoves, moveTrouble: moveTrouble, movable: movable, planOf: planOf, planBefore: planBefore, countFrom: countFrom, cellFrom: cellFrom,
     normName: normName, addDays: addDays, lastYear: lastYear, daysBetween: daysBetween };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Shoka = api;

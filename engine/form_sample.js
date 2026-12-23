@@ -170,7 +170,7 @@
     var days = spans.map(function (x) { return x[0]; });
     var colsDays = [mDays].concat(spans);
     var storeBy = new Map(planBook.stores.map(function (s) { return [String(s.code), s]; }));
-    var codes = plan.stores.filter(function (c) { var s = storeBy.get(c); return s && s.area === opts.area; })
+    var codes = v.stores.filter(function (c) { var s = storeBy.get(c); return s && s.area === opts.area; }) // 画面と同じ店
       .sort(function (a, b) { return storeBy.get(a).order - storeBy.get(b).order; });
     var codeSet = new Set(codes);
     var items = plan.items.filter(function (it) {
@@ -514,6 +514,7 @@
   function atOf(sheets, g) {
     var colOf = {}; g.mDays.forEach(function (d) { colOf[d] = 13; }); g.spans.forEach(function (ds, i) { ds.forEach(function (d) { colOf[d] = 14 + i; }); }); // M＝まとめ・N〜＝日の列
     return {
+      row: function (jan) { var r = sheets[0].itemRows[jan]; return r ? { sheet: 0, r: r, c: 4 } : null; }, // 探す欄が飛ぶ先＝エリア計の商品名の升
       find: function (code, jan, date) { var i = g.stores.findIndex(function (s) { return String(s.code) === String(code); }); var r = i < 0 ? 0 : sheets[i + 1].itemRows[jan]; return r && colOf[date] ? { sheet: i + 1, r: r, c: colOf[date] } : null; },
       hit: function (sheet, r) { var m = sheets[sheet] ? sheets[sheet].itemRows : {}; var j = Object.keys(m).find(function (x) { return m[x] === r || m[x] + 1 === r; }); return j ? { jan: j, code: sheet ? String(g.stores[sheet - 1].code) : '' } : null; }
     };
