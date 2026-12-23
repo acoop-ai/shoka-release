@@ -183,17 +183,17 @@
   Ledger.prototype._index = function () {
     var cover = new Map(); // 日 → Map(JAN → rec)（どのエリアでも・処理日時のいちばん新しい物）
     var byDay = new Map(); // 日 → Map(JAN → [rec…]（処理日時の新しい順）)＝エリアの違うファイルを両方使う（東北と北関東を別に取り出す・PO 2026-12-21）
-    var rowsBy = new Map(), seen = new Set(), areaDays = {}; // 日 → Map(店 → 数の行の数)・1度でも数のある店・エリアの帳票のある日の数
+    var rowsBy = new Map(), seen = new Set(), last = new Map(), areaDays = {}; // 日 → Map(店 → [数の行の数, 売れた商品の数])・1度でも数のある店・エリアの帳票のある日の数
     var byRec = new Map(); // rec → Map(JAN → Map(店 → [数, 金]))
     var usable = this.recs.filter(function (x) { return x.from === x.to; })
       .sort(function (a, b) { return a.processed < b.processed ? -1 : a.processed > b.processed ? 1 : ((a.added || '') < (b.added || '') ? -1 : (a.added || '') > (b.added || '') ? 1 : 0); });
     var extra = extraOf(usable);
     usable.forEach(function (rec) {
       var m = new Map(), cnt = new Map();
-      rec.facts.forEach(function (f) { cnt.set(f[1], (cnt.get(f[1]) || 0) + 1); if (!m.has(f[0])) m.set(f[0], new Map()); var s = m.get(f[0]); var p = s.get(f[1]) || [0, 0]; s.set(f[1], [p[0] + f[2], p[1] + f[3]]); });
+      rec.facts.forEach(function (f) { var n = cnt.get(f[1]); if (!n) cnt.set(f[1], n = [0, 0]); n[0]++; if (f[2] > 0) { n[1]++; if (rec.from > (last.get(f[1]) || '')) last.set(f[1], rec.from); } if (!m.has(f[0])) m.set(f[0], new Map()); var s = m.get(f[0]); var p = s.get(f[1]) || [0, 0]; s.set(f[1], [p[0] + f[2], p[1] + f[3]]); });
       byRec.set(rec, m);
       if (!rowsBy.has(rec.from)) rowsBy.set(rec.from, new Map());
-      var rb = rowsBy.get(rec.from); cnt.forEach(function (n, c) { seen.add(c); if (n > (rb.get(c) || 0)) rb.set(c, n); }); // 同じ日に2本あるときは、行の多いほう
+      var rb = rowsBy.get(rec.from); cnt.forEach(function (n, c) { seen.add(c); var o = rb.get(c) || [0, 0]; rb.set(c, [Math.max(n[0], o[0]), Math.max(n[1], o[1])]); }); // 同じ日に2本あるときは、多いほう
       var jans = coveredJans(rec, extra);
       if (!cover.has(rec.from)) cover.set(rec.from, new Map());
       var cv = cover.get(rec.from);
@@ -202,7 +202,8 @@
       var bd = byDay.get(rec.from);
       jans.forEach(function (j) { var l = bd.get(j); if (!l) bd.set(j, l = []); l.unshift(rec); });
     });
-    this.rowsBy = rowsBy; this.seen = seen; this.areaDays = areaDays;
+    this.rowsBy = rowsBy; this.seen = seen; this.last = last; // last＝店 → 1つでも売れた、いちばん新しい日
+    this.areaDays = areaDays;
     this.cover = cover; this.byDay = byDay; this.byRec = byRec; this.extra = extra;
   };
   /** その日×商品×店の [数, 金]。まだ入っていなければ null（入っていて行が無い＝売れていない＝[0,0]）。
@@ -233,7 +234,7 @@
     var hit = false; bd.forEach(function (l) { if (!hit) for (var i = 0; i < l.length; i++) if (coversArea(l[i], area)) { hit = true; break; } });
     return hit;
   };
-  /** その日の、店ごとの数の行の数（どの商品でも） */
+  /** その日の、店ごとの [数の行の数, 売れた商品の数]（どの商品でも） */
   Ledger.prototype.storeRows = function (date) { return this.rowsBy.get(date) || new Map(); };
   /** 実績にどの年も1度も出てこない店か。エリアの帳票が 10 日分に満たないうちは分からない（false） */
   Ledger.prototype.unseen = function (code, area) {
@@ -401,7 +402,7 @@
     return s > end ? end : s;
   }
   /** 表に出す店＝その商品群のエリアの全店（PO 2026-12-23「計画の有無にかかわらず、全店を表示」・店の並びの順）。
-   *  出さない店 gone＝計画が無く、閉店した店か、実績にどの年も1度も出てこない店（エリアの帳票が 10 日分以上あるときだけ見分ける）。
+   *  出さない店 gone＝計画が無く、閉店した店（売れた数が届いたら、閉店の印があっても出す＝計から黙って落とさない・0.6.4）か、実績にどの年も1度も出てこない店（エリアの帳票が 10 日分以上あるときだけ見分ける）。
    *  noPlan＝この商品群の計画が1つも無い店（エリアの合計の計画だけの商品群は、店の計画が無いのがふつう＝入れない） */
   function storesOf(planBook, plan, ledger, area, begin) {
     var planned = new Set(), areas = new Set(), byArea = new Set(), has = new Set(plan.stores.map(String));
@@ -415,26 +416,28 @@
     planBook.stores.filter(function (s) { return areas.has(s.area) && (!area || area === '全部' || s.area === area); })
       .sort(function (a, b) { return a.order - b.order; }).forEach(function (s) {
         var code = String(s.code);
-        if (!planned.has(code) && ((s.closed && s.closed <= begin) || ledger.unseen(code, s.area))) { out.gone.push(code); return; }
+        if (!planned.has(code) && ((s.closed && s.closed <= begin && !((ledger.last.get(code) || '') >= begin)) || ledger.unseen(code, s.area))) { out.gone.push(code); return; }
         out.codes.push(code); if (!planned.has(code) && !byArea.has(s.area)) out.noPlan.push(code);
       });
     return out;
   }
-  /** 実績が届いていない店と日: その日、エリアのほかの店には数の行がふつうにあるのに、その店はどの商品の行も1つも無い。
-   *  行の少ない日（エリアの店の真ん中が 10 行未満）と、ふだんから行の少ない店（見込み 6 行未満）は、売れなかっただけかもしれないので言わない → [{ code, days }] */
+  /** 実績が届いていない店と日: その日、エリアのほかの店はふつうに売れているのに、その店はどの商品の行も1つも無い。
+   *  帳票は、その日に1つも売れなかった店の列を出さない。だから、その店がふつうなら売る商品の数（エリアの店の真ん中 × その店のふだんの割合）が
+   *  6 未満の日は、売れなかっただけかもしれないので言わない（行の数で数えると、0 の行も数えて小さい店を誤って出す・0.6.4）。1度も行の無い店は全部の日を出す → [{ code, days }] */
   function silentStores(planBook, ledger, codes, days) {
     var by = new Map(planBook.stores.map(function (s) { return [String(s.code), s]; })), groups = new Map(), out = [];
     codes.forEach(function (c) { var a = by.get(c).area; if (!groups.has(a)) groups.set(a, []); groups.get(a).push(c); });
     groups.forEach(function (list, a) {
-      var sums = {}, eligible = []; list.forEach(function (c) { sums[c] = 0; });
+      var sold = {}, came = {}, eligible = [];
       days.forEach(function (d) {
         if (!ledger.hasDay(d, a)) return; var rows = ledger.storeRows(d);
-        var ns = list.map(function (c) { return rows.get(c) || 0; }).sort(function (x, y) { return x - y; }), mid = ns[Math.floor(ns.length / 2)];
-        if (mid < 10) return; eligible.push([d, mid, rows]); list.forEach(function (c) { sums[c] += rows.get(c) || 0; });
+        var ns = list.map(function (c) { return (rows.get(c) || [0, 0])[1]; }).sort(function (x, y) { return x - y; }), mid = ns[Math.floor(ns.length / 2)];
+        list.forEach(function (c) { if (rows.get(c)) came[c] = true; });
+        if (mid < 5) return; eligible.push([d, mid, rows]); list.forEach(function (c) { sold[c] = (sold[c] || 0) + (rows.get(c) || [0, 0])[1]; });
       });
       var all = eligible.reduce(function (t, e) { return t + e[1]; }, 0);
       list.forEach(function (c) {
-        var cl = by.get(c).closed, miss = eligible.filter(function (e) { return !e[2].get(c) && !(cl && cl <= e[0]) && (!sums[c] || sums[c] / all * e[1] >= 6); }).map(function (e) { return e[0]; });
+        var cl = by.get(c).closed, miss = eligible.filter(function (e) { return !e[2].get(c) && !(cl && cl <= e[0]) && (!came[c] || sold[c] / all * e[1] >= 6); }).map(function (e) { return e[0]; });
         if (miss.length) out.push({ code: c, days: miss });
       });
     });
