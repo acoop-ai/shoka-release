@@ -336,44 +336,67 @@
     var by = function (c) { return book.stores.find(function (s) { return String(s.code) === String(c); }); };
     var a = by(m.from), b = by(m.to); if (!a || !b) return 'この店が計画の本にありません';
     if (a === b) return '移動元と移動先が同じ店です';
-    if (a.area !== b.area) return 'エリアが違う店です';
     if (!movable(it, a.area)) return 'この商品はエリアの合計だけの計画です';
     if (!(Number.isInteger(m.qty) && m.qty > 0)) return '数が正しくありません';
     if (!/^\d{4}-\d{2}-\d{2}$/.test(String(m.date))) return '移動日が正しくありません';
     return '';
   }
-  /** 移動を当てた計画の本 → { book, bad: [{ move, why }], over: [{ plan, jan, code, plan_qty }] }。元の本は変えない。移動が無ければ同じ本のまま（出力は1字も変わらない）。
+  /** その商品群を売っている日か（移動日に選べる日＝窓口の moveFrom_ と同じ） */
+  function onSale(p, year, date) { var dec1 = year + '-12-01'; return date >= (p.first_delivery && p.first_delivery < dec1 ? p.first_delivery : dec1) && date <= (p.sell_end || year + '-12-31'); }
+  /** 動かした商品が、移動先の店のエリアで入る所 → { plan, item, area }（PO 2026-12-23「エリアを跨いでも」・0.6.7）。元の計画の本で決める・窓口の landOf_ と同じ決まり。
+   *  ① 同じエリア、または同じ商品群がそのエリアにもこの商品を持つ → 同じ商品群  ② 別の商品群が、そのエリアにこの商品（旧JAN も同じ商品）を持ち、移動日に売っている → その商品群（例 精肉の年末小物〈首都圏〉→ 年末商品〈北関東〉）
+   *  ③ どちらも無い → 同じ商品群に、移動先の店だけを足す */
+  function landOf(book, m) {
+    var p = book.plans.find(function (x) { return x.id === m.plan; }), it = p && p.items.find(function (x) { return x.jan === m.jan; }); if (!it) return null;
+    var area = function (c) { var s = book.stores.find(function (x) { return String(x.code) === String(c); }); return s ? s.area : ''; }, a = area(m.from), b = area(m.to);
+    var here = { plan: p, item: it, area: b }, js = [it.jan].concat(it.olds || []).map(String); if (a === b || (it.areas || []).indexOf(b) >= 0) return here;
+    for (var i = 0; i < book.plans.length; i++) {
+      var q = book.plans[i]; if (q === p || !onSale(q, book.year, m.date)) continue;
+      var x = q.items.find(function (y) { return (y.areas || []).indexOf(b) >= 0 && [y.jan].concat(y.olds || []).some(function (j) { return js.indexOf(String(j)) >= 0; }); });
+      if (x) return { plan: q, item: x, area: b };
+    }
+    return here;
+  }
+  /** 移動を当てた計画の本 → { book, bad: [{ move, why }], over: [{ plan, jan, code, plan_qty }], lands: Map(移動の番号 → { plan, jan, area }＝着いた所) }。元の本は変えない。移動が無ければ同じ本のまま（出力は1字も変わらない）。
    *  移動先が商品群の店に無ければ、店の並びの順の所へ足す。移動の無い商品群・商品は元の物のまま（同じ物＝覚えた数を使い回せる） */
   function applyMoves(book, moves) {
     var bad = [], ok = [];
     (book ? moves || [] : []).forEach(function (m) { var why = moveTrouble(book, m); if (why) bad.push({ move: m, why: why }); else ok.push(m); });
-    if (!ok.length) return { book: book, bad: bad, over: [] };
+    var lands = new Map(); if (!ok.length) return { book: book, bad: bad, over: [], lands: lands };
     var order = new Map(book.stores.map(function (s) { return [String(s.code), s.order]; }));
     var plans = new Map(), items = new Map(); // 計画の無い店も全店を表に出している（0.6.3）＝移動で入っても、それまで出ていた売れた数は変えない
-    ok.forEach(function (m) {
-      var src = book.plans.find(function (x) { return x.id === m.plan; });
-      var p = plans.get(m.plan);
-      if (!p) { p = Object.assign({}, src, { items: src.items.slice(), stores: src.stores.slice() }); plans.set(m.plan, p); }
-      var key = m.plan + '|' + m.jan, it = items.get(key);
+    var areaBy = new Map(book.stores.map(function (s) { return [String(s.code), s.area]; }));
+    /** 書き換えてよい写し（商品群と商品）。元の本の物は変えない */
+    var open = function (src, jan) {
+      var p = plans.get(src.id); if (!p) { p = Object.assign({}, src, { items: src.items.slice(), stores: src.stores.slice() }); plans.set(src.id, p); }
+      var key = src.id + '|' + jan, it = items.get(key);
       if (!it) {
-        var i = p.items.findIndex(function (x) { return x.jan === m.jan; });
+        var i = p.items.findIndex(function (x) { return x.jan === jan; });
         it = p.items[i] = Object.assign({}, p.items[i], { deliv: Object.assign({}, p.items[i].deliv), blank: Object.assign({}, p.items[i].blank), moves: [] });
         items.set(key, it);
       }
-      var from = String(m.from), to = String(m.to);
-      it.moves.push(m);
-      it.deliv[from] = (it.deliv[from] || []).concat([[m.date, -m.qty, m.id]]);
-      it.deliv[to] = (it.deliv[to] || []).concat([[m.date, m.qty, m.id]]);
-      if (it.blank[to]) { delete it.blank[to]; (it.fromMove = it.fromMove || {})[to] = true; } // 扱いの無かった店にも入る（それまで数えていない＝移動日から数える）
-      [from, to].forEach(function (c) {
-        if (p.stores.some(function (x) { return String(x) === c; })) return;
-        var at = p.stores.findIndex(function (x) { return order.get(String(x)) > order.get(c); });
-        p.stores.splice(at < 0 ? p.stores.length : at, 0, c);
-      });
+      return { p: p, it: it };
+    };
+    var addStore = function (src, p, c) {
+      if (p.stores.some(function (x) { return String(x) === c; })) return;
+      var a = areaBy.get(c); // 元の商品群が扱っていないエリア＝移した店だけを出す（storesOf）
+      if (!src.items.some(function (x) { return (x.areas || []).indexOf(a) >= 0; }) && !src.stores.some(function (x) { return areaBy.get(String(x)) === a; }) && (p.moveAreas || []).indexOf(a) < 0) p.moveAreas = (p.moveAreas || []).concat([a]);
+      var at = p.stores.findIndex(function (x) { return order.get(String(x)) > order.get(c); });
+      p.stores.splice(at < 0 ? p.stores.length : at, 0, c);
+    };
+    ok.forEach(function (m) {
+      var src = book.plans.find(function (x) { return x.id === m.plan; }), l = landOf(book, m), from = String(m.from), to = String(m.to);
+      var o = open(src, m.jan), n = open(l.plan, l.item.jan); lands.set(m.id, { plan: l.plan.id, jan: l.item.jan, area: l.area });
+      o.it.moves.push(m); if (n.it !== o.it) n.it.moves.push(m);
+      o.it.deliv[from] = (o.it.deliv[from] || []).concat([[m.date, -m.qty, m.id]]); addStore(src, o.p, from);
+      if (areaPlanOf(n.it, l.area)) { n.it.area_plan = Object.assign({}, n.it.area_plan); n.it.area_plan[l.area] += m.qty; return; } // 着いたエリアは、この商品がエリアの合計だけの計画＝その合計に足す
+      n.it.deliv[to] = (n.it.deliv[to] || []).concat([[m.date, m.qty, m.id]]);
+      if (n.it.blank[to]) { delete n.it.blank[to]; (n.it.fromMove = n.it.fromMove || {})[to] = true; } // 扱いの無かった店にも入る（それまで数えていない＝移動日から数える）
+      addStore(l.plan, n.p, to);
     });
     var over = [];
     items.forEach(function (it, key) { Object.keys(it.deliv).forEach(function (c) { var n = planOf(it, c); if (n < 0) over.push({ plan: key.split('|').slice(0, -1).join('|'), jan: it.jan, code: c, plan_qty: n }); }); });
-    return { book: Object.assign({}, book, { plans: book.plans.map(function (p) { return plans.get(p.id) || p; }) }), bad: bad, over: over };
+    return { book: Object.assign({}, book, { plans: book.plans.map(function (p) { return plans.get(p.id) || p; }) }), bad: bad, over: over, lands: lands };
   }
   /** 数え始めの日（この店に初めて納める日）。null＝初めから数える（納品日の無い計画・計画の無い店）。
    *  移動: 持ち出しは見ない。元の計画に納品日が無ければ初めからのまま。元の計画が無く移動だけで入った店は移動日から＝ただし、その前に売れた数があれば初めから（出ていた数を消さない）。
@@ -454,9 +477,10 @@
   }
   /** 表に出す店＝その商品群のエリアの全店（PO 2026-12-23「計画の有無にかかわらず、全店を表示」・店の並びの順）。
    *  出さない店 gone＝計画が無く、閉店した店（売れた数が届いたら、閉店の印があっても出す＝計から黙って落とさない・0.6.4）か、実績にどの年も1度も出てこない店（エリアの帳票が 10 日分以上あるときだけ見分ける）。
-   *  noPlan＝この商品群の計画が1つも無い店（エリアの合計の計画だけの商品群は、店の計画が無いのがふつう＝入れない） */
+   *  noPlan＝この商品群の計画が1つも無い店（エリアの合計の計画だけの商品群は、店の計画が無いのがふつう＝入れない）。
+   *  moveAreas＝この商品群をもともと扱っていないエリア（よそのエリアから店舗間移動で入った・0.6.7）: 移した店だけを出し、ほかの店を「計画が無い」と言わない */
   function storesOf(planBook, plan, ledger, area, begin) {
-    var planned = new Set(), areas = new Set(), byArea = new Set(), has = new Set(plan.stores.map(String));
+    var planned = new Set(), areas = new Set(), byArea = new Set(), has = new Set(plan.stores.map(String)), only = new Set(plan.moveAreas || []);
     planBook.stores.forEach(function (s) { if (has.has(String(s.code))) areas.add(s.area); });
     plan.items.forEach(function (it) {
       (it.areas || []).forEach(function (a) { areas.add(a); });
@@ -466,7 +490,7 @@
     var out = { codes: [], noPlan: [], gone: [] };
     planBook.stores.filter(function (s) { return areas.has(s.area) && (!area || area === '全部' || s.area === area); })
       .sort(function (a, b) { return a.order - b.order; }).forEach(function (s) {
-        var code = String(s.code);
+        var code = String(s.code); if (only.has(s.area)) { if (has.has(code)) out.codes.push(code); return; }
         if (!planned.has(code) && ((s.closed && s.closed <= begin && !((ledger.last.get(code) || '') >= begin)) || ledger.unseen(code, s.area))) { out.gone.push(code); return; }
         out.codes.push(code); if (!planned.has(code) && !byArea.has(s.area)) out.noPlan.push(code);
       });
@@ -533,14 +557,16 @@
     var codeSet = new Set(codes);
     var apNodes = new Map(); var areaPlanNode = function (a) { if (!apNodes.has(a)) apNodes.set(a, emptyNode('', 'areaplan', n)); return apNodes.get(a); };
     var oneArea = opts.area && opts.area !== '全部';
+    var only = plan.moveAreas || []; // 店舗間移動だけで出たエリア＝動かした商品だけを数える（Excel に載る商品と同じ・0.6.7）
     plan.items.forEach(function (it) {
+      var notHere = only.length ? only.filter(function (a) { return !Object.keys(it.deliv || {}).some(function (c) { var s = stores.get(c); return s && s.area === a; }); }) : only;
       var askMiss = null, noDay = new Set(); var apSold = {}; // エリアの合計だけの計画の店の、売れた数（エリアごと）
       var itemNode = emptyNode(it.name, 'item', n); itemNode.item = it;
       var lyRow = ly[it.jan] || {};
       // 前年同日は Excel の本に載る商品だけ（form_sample.gather と同じ: そのエリアに納める商品）
       var inBook = !!(oneArea && it.areas && it.areas.indexOf(opts.area) >= 0) || Object.keys(it.deliv || {}).some(function (c) { return codeSet.has(c); });
       codes.forEach(function (code) {
-        if (it.blank && it.blank[code]) return; // 閉店・取扱なし＝空ける
+        if ((it.blank && it.blank[code]) || (notHere.length && notHere.indexOf(stores.get(code).area) >= 0)) return; // 閉店・取扱なし＝空ける
         var dl = (it.deliv && it.deliv[code]) || [];
         var planQ = dl.reduce(function (s, x) { return s + x[1]; }, 0);
         var lyPlan = lyRow[code] || 0;
@@ -627,7 +653,7 @@
   function cum(arr, i) { var s = 0; for (var k = 0; k <= i; k++) s += arr[k]; return s; }
 
   var api = { readActual: readActual, Ledger: Ledger, coversArea: coversArea, fillAreas: fillAreas, planJansOf: planJansOf, planView: planView, keepRec: keepRec, notKept: notKept, storesOf: storesOf, oldsOf: oldsOf, bookLabel: bookLabel, StoreIndex: StoreIndex, buildView: buildView, defaultStart: defaultStart, cum: cum, lySame: lySame, priceOf: priceOf, areaPlanOf: areaPlanOf, takenBy: takenBy,
-    applyMoves: applyMoves, moveTrouble: moveTrouble, movable: movable, planOf: planOf, planBefore: planBefore, countFrom: countFrom, cellFrom: cellFrom,
+    applyMoves: applyMoves, landOf: landOf, moveTrouble: moveTrouble, movable: movable, planOf: planOf, planBefore: planBefore, countFrom: countFrom, cellFrom: cellFrom,
     normName: normName, addDays: addDays, lastYear: lastYear, daysBetween: daysBetween };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Shoka = api;
 })(typeof window !== 'undefined' ? window : globalThis);
