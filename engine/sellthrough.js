@@ -141,7 +141,7 @@
   }
   // rec = readActual の結果＋{ name, size, added（入れた時刻）}
   // olds: Map(JAN → [同じ商品の別の JAN]) ＝計画の本の商品の olds（旧JAN・PO 2026-12-21）。get は旧JAN の数も足して返す
-  function Ledger(recs, olds) { this.recs = (recs || []).slice(); this.olds = olds || new Map(); this._index(); }
+  function Ledger(recs, olds, since) { this.recs = (recs || []).slice(); this.olds = olds || new Map(); this.since = since || {}; this._index(); }
   /** 計画の本から、同じ商品の別の JAN（旧JAN）の表: JAN → [旧JAN] */
   function oldsOf(book) {
     var m = new Map();
@@ -161,9 +161,10 @@
   }
   /** いまの計画の商品だけに絞った写し（元は変えない。元は src）。中身の印（hash）は読んだときの物のまま＝同じファイルは同じ印 */
   function planView(rec, jans) {
-    var v = Object.assign({}, rec), last = '', on = false; v.src = rec;
-    v.facts = rec.facts.filter(function (f) { if (f[0] !== last) { last = f[0]; on = jans.has(last); } return on; }); // 行は JAN の順＝同じ JAN は続く
-    if (rec.asked) v.asked = rec.asked.filter(function (j) { return jans.has(j); });
+    var v = Object.assign({}, rec), last = '', on = false, more = false; v.src = rec;
+    v.facts = rec.facts.filter(function (f) { if (f[0] !== last) { last = f[0]; on = jans.has(last); if (!on) more = true; } return on; }); // 行は JAN の順＝同じ JAN は続く
+    if (rec.asked) { v.asked = rec.asked.filter(function (j) { return jans.has(j); }); if (v.asked.length < rec.asked.length) more = true; }
+    v.more = more; // 計画に無い商品も覚えている1本か
     v.names = {}; Object.keys(rec.names || {}).forEach(function (j) { if (jans.has(j)) v.names[j] = rec.names[j]; });
     return v;
   }
@@ -192,7 +193,7 @@
   // その帳票の商品＝見出しの商品＋行のある商品＋同じ見出しの帳票で1日でも行があった商品（同じ取り出し方なら同じ商品を取り出している）。
   function askedKey(rec) { return rec.asked ? rec.asked.join(',') : ''; }
   function extraOf(recs) {
-    var extra = new Map(); // 見出しの印 → Set(JAN)
+    var extra = new Map(); // 見出しの印 → Map(JAN → 行があった帳票の、いちばん早い取り出しの時刻)
     var askedSets = new Map(); // 見出しの印 → Set(見出しの JAN)（同じ見出しは1回だけ作る）
     recs.forEach(function (rec) {
       if (!rec.asked || rec.from !== rec.to) return;
@@ -203,22 +204,33 @@
         var j = rec.facts[i][0];
         if (j === last || a.has(j)) continue; // 行は JAN の順に並んでいる＝同じ JAN は続く
         last = j;
-        if (!s) { if (!extra.has(k)) extra.set(k, new Set()); s = extra.get(k); }
-        s.add(j);
+        if (!s) { if (!extra.has(k)) extra.set(k, new Map()); s = extra.get(k); }
+        if (!s.has(j) || rec.processed < s.get(j)) s.set(j, rec.processed);
       }
     });
     return extra;
   }
+  /** 後から計画に足した商品（計画の本の since＝足した時刻）を、この1本が取り出したか分からないか（0.6.6）。分からなければ 0 と数えず「届いていない」にする。
+   *  ① 足す前に入れ、計画の商品だけを覚えた物（0.6.4 まで。0.6.5 からは計画に無い商品も覚える＝planView の more）＝行があっても落ちている
+   *  ② 足す前に取り出した物で、同じ見出しのどの帳票にも、足す前はその商品の行が無い（first＝行があったいちばん早い取り出しの時刻）＝見出しは100品で切れるので、後から単品指定に足しても見出しが変わらない */
+  var KEEP_ALL_FROM = '2026-12-23T14:55'; // 0.6.5 を出した時刻
+  function unsure(rec, jan, since, first) {
+    var from = since && since[jan]; if (!from) return false;
+    var at = String(rec.added || '').replace(' ', 'T');
+    if (at && at < from && !(rec.more && at >= KEEP_ALL_FROM)) return true;
+    return rec.processed < from && !(first < from);
+  }
   /** この1本が取り出した商品（JAN の一覧）。行が無い商品＝その日は売れていない（0）。 */
-  function coveredJans(rec, extra) {
+  function coveredJans(rec, extra, since) {
     var s = new Set(rec.facts.map(function (f) { return f[0]; }));
     if (!rec.asked) return Array.from(s);
     rec.asked.forEach(function (j) { s.add(j); });
     var more = extra.get(askedKey(rec));
-    if (more) more.forEach(function (j) { s.add(j); });
+    if (more) more.forEach(function (first, j) { if (!unsure(rec, j, since, first)) s.add(j); });
     return Array.from(s);
   }
   Ledger.prototype._index = function () {
+    var self = this;
     var cover = new Map(); // 日 → Map(JAN → rec)（どのエリアでも・処理日時のいちばん新しい物）
     var byDay = new Map(); // 日 → Map(JAN → [rec…]（処理日時の新しい順）)＝エリアの違うファイルを両方使う（東北と北関東を別に取り出す・PO 2026-12-21）
     var rowsBy = new Map(), seen = new Set(), last = new Map(), areaDays = {}; // 日 → Map(店 → [数の行の数, 売れた商品の数])・1度でも数のある店・エリアの帳票のある日の数
@@ -232,7 +244,7 @@
       byRec.set(rec, m);
       if (!rowsBy.has(rec.from)) rowsBy.set(rec.from, new Map());
       var rb = rowsBy.get(rec.from); cnt.forEach(function (n, c) { seen.add(c); var o = rb.get(c) || [0, 0]; rb.set(c, [Math.max(n[0], o[0]), Math.max(n[1], o[1])]); }); // 同じ日に2本あるときは、多いほう
-      var jans = coveredJans(rec, extra);
+      var jans = coveredJans(rec, extra, self.since);
       if (!cover.has(rec.from)) cover.set(rec.from, new Map());
       var cv = cover.get(rec.from);
       jans.forEach(function (j) { cv.set(j, rec); }); // 処理日時の新しい物が後から上書き＝勝つ
@@ -281,7 +293,7 @@
     return this.areaDays[area] >= 10;
   };
   /** この1本が取り出した JAN の集まり（行が無い商品＝その日は売れていない も入る） */
-  Ledger.prototype.jansOf = function (rec) { return new Set(coveredJans(rec, this.extra)); };
+  Ledger.prototype.jansOf = function (rec) { return new Set(coveredJans(rec, this.extra, this.since)); };
   /** 商品（計画の本の1行）が、その JAN の集まりに入っているか。旧JAN で入っていても、その商品が入っている */
   function takenBy(it, jans) { return jans.has(it.jan) || (it.olds || []).some(function (o) { return jans.has(o); }); }
   Ledger.prototype.dates = function () { return Array.from(this.cover.keys()).sort(); };
@@ -299,7 +311,7 @@
       return { state: '入れ替えた', note: md(rec.from) + (y === planYear - 1 ? '（前年）' : '') + '：前に入れたときは数えなかった ' + more.length + '品を足します。' };
     }
     var bd = this.byDay.get(rec.from);
-    var jans = coveredJans(rec, extraOf(this.recs.concat([rec])));
+    var jans = coveredJans(rec, extraOf(this.recs.concat([rec])), this.since);
     var older = 0, newer = 0;
     var meets = function (o) { return !o.areas || !rec.areas || o.areas.some(function (a) { return rec.areas.indexOf(a) >= 0; }); }; // エリアが重なる（東北だけの実績は北関東の実績を入れ替えない）
     if (bd) jans.forEach(function (j) { var l = bd.get(j); var o = l ? l.filter(meets)[0] : null; if (!o) return; if (o.processed <= rec.processed) older++; else newer++; });
@@ -395,12 +407,13 @@
       lyS: 0, lySHas: false, children: [] };
   }
   /** 前年同日までの売れた数（前年の計画が無くても数える・PO 2026-12-17）: 日の列の日のうち今年の実績の最後の日（asOf）まで、前年の同じ月日の数の和。
+   *  first＝数え始めの日（cellFrom・今年と同じ）。進捗率（前年比）は、今年も前年も、その店のその商品の最初の納品日から（PO 2026-12-23・0.6.6）。
    *  前年の実績にその商品×店が1日も無い＝null（空・0 と見せない）。画面（buildView）と Excel（form_sample.gather）で同じ決まり */
-  function lySame(ledger, jan, code, area, days, asOf) {
+  function lySame(ledger, jan, code, area, days, asOf, first) {
     if (!asOf) return null;
     var s = 0, any = false;
     for (var i = 0; i < days.length; i++) {
-      var d = days[i]; if (d > asOf) continue;
+      var d = days[i]; if (d > asOf || (first && d < first)) continue;
       var got = ledger.get(lastYear(d), jan, code, area);
       if (got) { any = true; s += got[0]; }
     }
@@ -554,7 +567,8 @@
               else { cell.q[i] += got[0]; cell.a[i] += got[1]; if (got[0]) sold = true; }
             }
             var lyGot = ledger.get(lastYear(d), it.jan, code, area);
-            if (lyGot) { if (d <= asOf || !asOf || ds[0] > asOf) lyq[i] += lyGot[0]; lyAny = true; // まとめの列の途中までしか今年の実績が無いとき、前年もその日まで（Excel の前年の行と同じ・PO 12/22）
+            if (lyGot) lyAny = true;
+            if (lyGot && (!cellFirst || d >= cellFirst)) { if (d <= asOf || !asOf || ds[0] > asOf) lyq[i] += lyGot[0]; // まとめの列の途中までしか今年の実績が無いとき、前年もその日まで（Excel の前年の行と同じ・PO 12/22）
               if (asOf && d <= asOf) { ls += lyGot[0]; lsAny = true; } }
           }
         }
