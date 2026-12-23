@@ -183,14 +183,17 @@
   Ledger.prototype._index = function () {
     var cover = new Map(); // 日 → Map(JAN → rec)（どのエリアでも・処理日時のいちばん新しい物）
     var byDay = new Map(); // 日 → Map(JAN → [rec…]（処理日時の新しい順）)＝エリアの違うファイルを両方使う（東北と北関東を別に取り出す・PO 2026-12-21）
+    var rowsBy = new Map(), seen = new Set(), areaDays = {}; // 日 → Map(店 → 数の行の数)・1度でも数のある店・エリアの帳票のある日の数
     var byRec = new Map(); // rec → Map(JAN → Map(店 → [数, 金]))
     var usable = this.recs.filter(function (x) { return x.from === x.to; })
       .sort(function (a, b) { return a.processed < b.processed ? -1 : a.processed > b.processed ? 1 : ((a.added || '') < (b.added || '') ? -1 : (a.added || '') > (b.added || '') ? 1 : 0); });
     var extra = extraOf(usable);
     usable.forEach(function (rec) {
-      var m = new Map();
-      rec.facts.forEach(function (f) { if (!m.has(f[0])) m.set(f[0], new Map()); var s = m.get(f[0]); var p = s.get(f[1]) || [0, 0]; s.set(f[1], [p[0] + f[2], p[1] + f[3]]); });
+      var m = new Map(), cnt = new Map();
+      rec.facts.forEach(function (f) { cnt.set(f[1], (cnt.get(f[1]) || 0) + 1); if (!m.has(f[0])) m.set(f[0], new Map()); var s = m.get(f[0]); var p = s.get(f[1]) || [0, 0]; s.set(f[1], [p[0] + f[2], p[1] + f[3]]); });
       byRec.set(rec, m);
+      if (!rowsBy.has(rec.from)) rowsBy.set(rec.from, new Map());
+      var rb = rowsBy.get(rec.from); cnt.forEach(function (n, c) { seen.add(c); if (n > (rb.get(c) || 0)) rb.set(c, n); }); // 同じ日に2本あるときは、行の多いほう
       var jans = coveredJans(rec, extra);
       if (!cover.has(rec.from)) cover.set(rec.from, new Map());
       var cv = cover.get(rec.from);
@@ -199,6 +202,7 @@
       var bd = byDay.get(rec.from);
       jans.forEach(function (j) { var l = bd.get(j); if (!l) bd.set(j, l = []); l.unshift(rec); });
     });
+    this.rowsBy = rowsBy; this.seen = seen; this.areaDays = areaDays;
     this.cover = cover; this.byDay = byDay; this.byRec = byRec; this.extra = extra;
   };
   /** その日×商品×店の [数, 金]。まだ入っていなければ null（入っていて行が無い＝売れていない＝[0,0]）。
@@ -228,6 +232,14 @@
     var bd = this.byDay.get(date); if (!bd) return false; if (!area) return true;
     var hit = false; bd.forEach(function (l) { if (!hit) for (var i = 0; i < l.length; i++) if (coversArea(l[i], area)) { hit = true; break; } });
     return hit;
+  };
+  /** その日の、店ごとの数の行の数（どの商品でも） */
+  Ledger.prototype.storeRows = function (date) { return this.rowsBy.get(date) || new Map(); };
+  /** 実績にどの年も1度も出てこない店か。エリアの帳票が 10 日分に満たないうちは分からない（false） */
+  Ledger.prototype.unseen = function (code, area) {
+    if (this.seen.has(code)) return false; var self = this;
+    if (this.areaDays[area] === undefined) this.areaDays[area] = Array.from(this.byDay.keys()).filter(function (d) { return self.hasDay(d, area); }).length;
+    return this.areaDays[area] >= 10;
   };
   /** この1本が取り出した JAN の集まり（行が無い商品＝その日は売れていない も入る） */
   Ledger.prototype.jansOf = function (rec) { return new Set(coveredJans(rec, this.extra)); };
@@ -286,7 +298,7 @@
     (book ? moves || [] : []).forEach(function (m) { var why = moveTrouble(book, m); if (why) bad.push({ move: m, why: why }); else ok.push(m); });
     if (!ok.length) return { book: book, bad: bad, over: [] };
     var order = new Map(book.stores.map(function (s) { return [String(s.code), s.order]; }));
-    var plans = new Map(), items = new Map(), added = new Map(); // added＝商品群 → 移動で新しく加わった店
+    var plans = new Map(), items = new Map(); // 計画の無い店も全店を表に出している（0.6.3）＝移動で入っても、それまで出ていた売れた数は変えない
     ok.forEach(function (m) {
       var src = book.plans.find(function (x) { return x.id === m.plan; });
       var p = plans.get(m.plan);
@@ -306,18 +318,6 @@
         if (p.stores.some(function (x) { return String(x) === c; })) return;
         var at = p.stores.findIndex(function (x) { return order.get(String(x)) > order.get(c); });
         p.stores.splice(at < 0 ? p.stores.length : at, 0, c);
-        if (!added.has(m.plan)) added.set(m.plan, []); added.get(m.plan).push(c);
-      });
-    });
-    // 新しく加わった店は、移動した商品だけを、移動日から数える（ほかの商品はこの商品群の計画に無い＝空ける）
-    added.forEach(function (codes, id) {
-      var p = plans.get(id);
-      p.items = p.items.map(function (it) {
-        var here = codes.filter(function (c) { return it.deliv && it.deliv[c]; }), none = codes.filter(function (c) { return !(it.deliv && it.deliv[c]) && !(it.blank && it.blank[c]); });
-        here.forEach(function (c) { (it.fromMove = it.fromMove || {})[c] = true; });
-        if (!none.length) return it;
-        var y = items.has(id + '|' + it.jan) ? it : Object.assign({}, it, { blank: Object.assign({}, it.blank) });
-        none.forEach(function (c) { y.blank[c] = '計画なし'; }); return y;
       });
     });
     var over = [];
@@ -400,32 +400,45 @@
     if (cut && cut > s) s = cut;
     return s > end ? end : s;
   }
-  /** 計画の本のその商品群の店に無いが、売れた数のある店 → [{ code, area, q }]（店の並びの順・begin〜end・その店のエリアの帳票だけ） */
-  function soldOutside(planBook, plan, ledger, area, begin, end) {
-    var has = new Set(plan.stores.map(String)), days = daysBetween(begin, end), out = [];
-    planBook.stores.forEach(function (s) {
-      var code = String(s.code); if (has.has(code) || (area && area !== '全部' && s.area !== area)) return;
-      var q = 0;
-      plan.items.forEach(function (it) {
-        if (it.blank && it.blank[code]) return;
-        days.forEach(function (d) { var got = ledger.get(d, it.jan, code, s.area); if (got) q += got[0]; });
-      });
-      if (q) out.push({ code: code, area: s.area, q: q });
+  /** 表に出す店＝その商品群のエリアの全店（PO 2026-12-23「計画の有無にかかわらず、全店を表示」・店の並びの順）。
+   *  出さない店 gone＝計画が無く、閉店した店か、実績にどの年も1度も出てこない店（エリアの帳票が 10 日分以上あるときだけ見分ける）。
+   *  noPlan＝この商品群の計画が1つも無い店（エリアの合計の計画だけの商品群は、店の計画が無いのがふつう＝入れない） */
+  function storesOf(planBook, plan, ledger, area, begin) {
+    var planned = new Set(), areas = new Set(), byArea = new Set(), has = new Set(plan.stores.map(String));
+    planBook.stores.forEach(function (s) { if (has.has(String(s.code))) areas.add(s.area); });
+    plan.items.forEach(function (it) {
+      (it.areas || []).forEach(function (a) { areas.add(a); });
+      Object.keys(it.deliv || {}).forEach(function (c) { if (planOf(it, c) > 0) planned.add(c); });
+      Object.keys(it.area_plan || {}).forEach(function (a) { if (areaPlanOf(it, a) > 0) byArea.add(a); });
     });
-    var order = new Map(planBook.stores.map(function (s) { return [String(s.code), s.order]; }));
-    return out.sort(function (a, b) { return order.get(a.code) - order.get(b.code); });
+    var out = { codes: [], noPlan: [], gone: [] };
+    planBook.stores.filter(function (s) { return areas.has(s.area) && (!area || area === '全部' || s.area === area); })
+      .sort(function (a, b) { return a.order - b.order; }).forEach(function (s) {
+        var code = String(s.code);
+        if (!planned.has(code) && ((s.closed && s.closed <= begin) || ledger.unseen(code, s.area))) { out.gone.push(code); return; }
+        out.codes.push(code); if (!planned.has(code) && !byArea.has(s.area)) out.noPlan.push(code);
+      });
+    return out;
   }
-  /** 表に出す店＝商品群の店＋エリアの合計だけの計画で、計画表に列が無いのに売れた店（0.6.2）。
-   *  エリアの合計の計画は「エリアの全部の店で売る数」＝どの店で売れてもエリアの計に入れる。店ごとの計画の商品群は、計画の店だけのまま */
-  function storesOf(planBook, plan, ledger, area, begin, end) {
-    var codes = plan.stores.map(String), ap = new Set();
-    plan.items.forEach(function (it) { Object.keys(it.area_plan || {}).forEach(function (a) { if (areaPlanOf(it, a) > 0) ap.add(a); }); });
-    if (!ap.size) return codes;
-    var more = soldOutside(planBook, plan, ledger, area, begin, end).filter(function (x) { return ap.has(x.area); });
-    if (!more.length) return codes;
-    var order = new Map(planBook.stores.map(function (s) { return [String(s.code), s.order]; }));
-    more.forEach(function (x) { var at = codes.findIndex(function (c) { return order.get(c) > order.get(x.code); }); codes.splice(at < 0 ? codes.length : at, 0, x.code); });
-    return codes;
+  /** 実績が届いていない店と日: その日、エリアのほかの店には数の行がふつうにあるのに、その店はどの商品の行も1つも無い。
+   *  行の少ない日（エリアの店の真ん中が 10 行未満）と、ふだんから行の少ない店（見込み 6 行未満）は、売れなかっただけかもしれないので言わない → [{ code, days }] */
+  function silentStores(planBook, ledger, codes, days) {
+    var by = new Map(planBook.stores.map(function (s) { return [String(s.code), s]; })), groups = new Map(), out = [];
+    codes.forEach(function (c) { var a = by.get(c).area; if (!groups.has(a)) groups.set(a, []); groups.get(a).push(c); });
+    groups.forEach(function (list, a) {
+      var sums = {}, eligible = []; list.forEach(function (c) { sums[c] = 0; });
+      days.forEach(function (d) {
+        if (!ledger.hasDay(d, a)) return; var rows = ledger.storeRows(d);
+        var ns = list.map(function (c) { return rows.get(c) || 0; }).sort(function (x, y) { return x - y; }), mid = ns[Math.floor(ns.length / 2)];
+        if (mid < 10) return; eligible.push([d, mid, rows]); list.forEach(function (c) { sums[c] += rows.get(c) || 0; });
+      });
+      var all = eligible.reduce(function (t, e) { return t + e[1]; }, 0);
+      list.forEach(function (c) {
+        var cl = by.get(c).closed, miss = eligible.filter(function (e) { return !e[2].get(c) && !(cl && cl <= e[0]) && (!sums[c] || sums[c] / all * e[1] >= 6); }).map(function (e) { return e[0]; });
+        if (miss.length) out.push({ code: c, days: miss });
+      });
+    });
+    return out;
   }
   function buildView(planBook, plan, ledger, opts) {
     opts = opts || {};
@@ -444,8 +457,7 @@
     var nb = bcols.length; // まとめの列の数（0〜2）
     var cols = bcols.concat(days.map(function (d) { return [d]; }));
     var n = cols.length;
-    var all = storesOf(planBook, plan, ledger, opts.area, begin, end);
-    var codes = all.filter(function (c) { var s = stores.get(c); return s && (!opts.area || opts.area === '全部' || s.area === opts.area); });
+    var shown = storesOf(planBook, plan, ledger, opts.area, begin), codes = shown.codes, noPlan = new Set(shown.noPlan);
     var janSet = plan.items.map(function (it) { return it.jan; });
     var areaKey = opts.area && opts.area !== '全部' ? opts.area : null; // 1つのエリアの表＝そのエリアを含む実績だけを見る（東北と北関東を別に取り出す・PO 2026-12-21）
     var areaList = []; codes.forEach(function (c) { var a = stores.get(c).area; if (areaList.indexOf(a) < 0) areaList.push(a); });
@@ -461,13 +473,14 @@
     codes.forEach(function (c) { var s = stores.get(c); var nd = emptyNode(s.short, 'store', n); nd.code = c; nd.area = s.area; storeMap.set(c, nd); });
     var storeCat = new Map(); // 店 → Map(カテゴリ → 節)
     codes.forEach(function (c) { storeCat.set(c, new Map()); });
+    var lacks = []; // 実績が足りない商品と、その日（ほかの商品の実績は入っているのに、この商品が無い日が1日でもある物。日は、どの商品も入っていない日も足した全部）: [{ it, days }]
     var notAsked = []; // 取り出しに入っていない商品（その日の実績は入っているのに、この商品が無い日が1日でも）
     var missDays = {}; // まだ1本も入っていない日（数えるはずの日のうち）
     var codeSet = new Set(codes);
     var apNodes = new Map(); var areaPlanNode = function (a) { if (!apNodes.has(a)) apNodes.set(a, emptyNode('', 'areaplan', n)); return apNodes.get(a); };
     var oneArea = opts.area && opts.area !== '全部';
     plan.items.forEach(function (it) {
-      var askMiss = false; var apSold = {}; // エリアの合計だけの計画の店の、売れた数（エリアごと）
+      var askMiss = null, noDay = new Set(); var apSold = {}; // エリアの合計だけの計画の店の、売れた数（エリアごと）
       var itemNode = emptyNode(it.name, 'item', n); itemNode.item = it;
       var lyRow = ly[it.jan] || {};
       // 前年同日は Excel の本に載る商品だけ（form_sample.gather と同じ: そのエリアに納める商品）
@@ -496,7 +509,7 @@
             if (asOf && d <= asOf && (!cellFirst || d >= cellFirst)) {
               cell.slots[i]++; // 数えるはずの 日×商品×店（miss と比べて「全部まだ」を見分ける）
               var got = ledger.get(d, it.jan, code, area);
-              if (got === null) { cell.miss[i]++; if (ledger.hasDay(d, area)) askMiss = true; else missDays[d] = 1; }
+              if (got === null) { cell.miss[i]++; if (planQ || ap) { if (ledger.hasDay(d, area)) (askMiss = askMiss || new Set()).add(d); else { missDays[d] = 1; noDay.add(d); } } } // 届いていない日を言うのは、計画のある所だけ（計画の無い所は、納品の前の日も数えてしまう）
               else { cell.q[i] += got[0]; cell.a[i] += got[1]; if (got[0]) sold = true; }
             }
             var lyGot = ledger.get(lastYear(d), it.jan, code, area);
@@ -504,12 +517,12 @@
               if (asOf && d <= asOf) { ls += lyGot[0]; lsAny = true; } }
           }
         }
-        if (!planQ && !sold && !lyPlan && !ap) return; // 計画も売れた数も無い店は空ける（前年同日も数えない＝Excel・シャンメリーの形と同じ）
+        if (!planQ && !sold && !lyPlan && !ap && !(noPlan.has(code) && lsAny)) return; // 計画も売れた数も無い所は空ける（前年同日も数えない＝Excel と同じ）。計画が1つも無い店だけは、前年に売れた商品も数える（進みを前年比で見るため）
         if (inBook && lsAny) { cell.lyS = ls; cell.lySHas = true; }
         // 残数（納品数 − 売れた数）がマイナス＝送り込みより前に仕入れを起こしていた、と判定（PO 2026-12-14・見本の残数と同じ）
         var cq = 0; if (asOfCol >= 0) for (var z = 0; z <= asOfCol; z++) cq += cell.q[z];
         if (ap) apSold[area] = (apSold[area] || 0) + cq;
-        else if (cq > planQ) cell.neg = 1; else cell.left = planQ - cq;
+        else if (cq > planQ) cell.neg = noPlan.has(code) ? 0 : 1; else cell.left = planQ - cq;
         if (lyAny) { cell.lyHasData = true; cell.cmpNow = cell.q.slice(); cell.cmpLy = lyq.slice(); }
         if (lyPlan && lyAny) cell.lyq = lyq; else cell.lyPlan = 0; // 前年の消化率は、前年の計画と数の両方がある所だけ
         addInto(itemNode, cell); addInto(total, cell);
@@ -528,7 +541,7 @@
       });
       if (itemNode.plan || itemNode.q.some(Boolean) || itemNode.lyPlan) {
         catMap.get(it.category).children.push(itemNode);
-        if (asOf && askMiss) notAsked.push(it);
+        if (asOf && askMiss) { notAsked.push(it); lacks.push({ it: it, days: Array.from(new Set(Array.from(askMiss).concat(Array.from(noDay)))).sort() }); }
         // 同じ商品の別の JAN（旧JAN）: この商品群の実績が入っている日（今年は asOf まで・前年は同じ月日）に、旧JAN が取り出しに無い＝取り出しに足す JAN として知らせる
         if (asOf) (it.olds || []).forEach(function (o) {
           var miss = cols.some(function (ds) { return ds.some(function (d) { return [d <= asOf ? d : '', lastYear(d)].some(function (x) { return !!x && planHasAt(x) && !hasIn(x, o); }); }); });
@@ -552,12 +565,13 @@
     // 前年の実績が入っていない日（今年はこの商品群の実績がある日のうち、前年の同じ月日にこの商品群の実績が1本も無い日・asOf まで）
     var lyMissDays = [];
     if (asOf) cols.forEach(function (ds) { ds.forEach(function (d) { if (d <= asOf && planHasAt(d) && !planHasAt(lastYear(d))) lyMissDays.push(d); }); });
-    return { stores: all, cols: cols, before: before, nb: nb, asOf: asOf, begin: begin, end: end, start: start, cats: cats, areas: areaNodes, total: total, notAsked: notAsked, missDays: Object.keys(missDays).sort(), lyMissDays: lyMissDays };
+    var silent = asOf ? silentStores(planBook, ledger, codes, daysBetween(begin, asOf)) : [];
+    return { stores: codes, noPlan: shown.noPlan, gone: shown.gone, silent: silent, cols: cols, before: before, nb: nb, asOf: asOf, begin: begin, end: end, start: start, cats: cats, areas: areaNodes, total: total, notAsked: notAsked, lacks: lacks, missDays: Object.keys(missDays).sort(), lyMissDays: lyMissDays };
   }
   /** 列 i までの累計 */
   function cum(arr, i) { var s = 0; for (var k = 0; k <= i; k++) s += arr[k]; return s; }
 
-  var api = { readActual: readActual, Ledger: Ledger, coversArea: coversArea, fillAreas: fillAreas, soldOutside: soldOutside, oldsOf: oldsOf, bookLabel: bookLabel, StoreIndex: StoreIndex, buildView: buildView, defaultStart: defaultStart, cum: cum, lySame: lySame, priceOf: priceOf, areaPlanOf: areaPlanOf, takenBy: takenBy,
+  var api = { readActual: readActual, Ledger: Ledger, coversArea: coversArea, fillAreas: fillAreas, storesOf: storesOf, oldsOf: oldsOf, bookLabel: bookLabel, StoreIndex: StoreIndex, buildView: buildView, defaultStart: defaultStart, cum: cum, lySame: lySame, priceOf: priceOf, areaPlanOf: areaPlanOf, takenBy: takenBy,
     applyMoves: applyMoves, moveTrouble: moveTrouble, movable: movable, planOf: planOf, planBefore: planBefore, countFrom: countFrom, cellFrom: cellFrom,
     normName: normName, addDays: addDays, lastYear: lastYear, daysBetween: daysBetween };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Shoka = api;

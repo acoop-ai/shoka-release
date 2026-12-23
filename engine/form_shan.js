@@ -154,8 +154,14 @@
   /** 画面が升を引く口（店舗間移動の矢印・表の商品を押して選ぶ。形は form_sample.atOf と同じ・シートは1枚）。find＝その日の実績の行×店の列／hit(シート, 行, 列) */
   function atOf(g, blocks, COL) {
     var idx = {}; (g.mDays.length ? [g.mDays] : []).concat(g.spans).forEach(function (ds, k) { ds.forEach(function (d) { idx[d] = k; }); });
+    var rowsOf = function (b, dates) { return Array.from(new Set(dates.map(function (d) { return idx[d]; }).filter(function (k) { return k !== undefined; }))).map(function (k) { return b.acts[k]; }); };
     return {
-      row: function (jan) { var b = blocks.find(function (x) { return x.jan === jan; }); return b ? { sheet: 0, r: b.d0, c: 2 } : null; }, // 探す欄が飛ぶ先＝商品名の升
+      row: function (jan, sheet) { var b = sheet ? null : blocks.find(function (x) { return x.jan === jan; }); return b ? { sheet: 0, r: b.d0, c: 2 } : null; }, // 探す欄が飛ぶ先＝商品名の升
+      // 届いていない日の印の升（form_sample.atOf と同じ口）: その日の実績の行の、見出し・店の列・合計
+      days: function (jan, dates) { var b = blocks.find(function (x) { return x.jan === jan; }); return b ? rowsOf(b, dates).reduce(function (l, r) { l.push({ r: r, c: 8 }); for (var c = COL.st0; c <= COL.tot; c++) l.push({ r: r, c: c }); return l; }, []) : []; },
+      heads: function (dates) { return blocks.reduce(function (l, b) { return l.concat(rowsOf(b, dates).map(function (r) { return { r: r, c: 8 }; })); }, []); },
+      store: function (code) { var i = g.stores.findIndex(function (s) { return String(s.code) === String(code); }); return i < 0 ? [] : blocks.map(function (b) { return { r: b.head, c: COL.st0 + i }; }); },
+      tab: function () { return 0; },
       find: function (code, jan, date) { var i = g.stores.findIndex(function (s) { return String(s.code) === String(code); }); var b = blocks.find(function (x) { return x.jan === jan; }); return i >= 0 && b && idx[date] !== undefined ? { sheet: 0, r: b.acts[idx[date]], c: COL.st0 + i } : null; },
       hit: function (sheet, r, c) { var b = blocks.find(function (x) { return x.top <= r && r < x.gap; }); return b ? { jan: b.jan, code: c >= COL.st0 && c <= COL.stN ? String(g.stores[c - COL.st0].code) : '' } : null; }
     };
@@ -171,12 +177,10 @@
     var tpl = opts.tpl || await loadTemplate(opts.template);
     var g = F.gather(planBook, plan, ledger, opts);
     var lyRows = g.lyMode === 'same'; // 前年同日・前年比の2行
-    var allStores = g.stores.slice(); // 計の塊の前年の列は、出さない店・商品も数える（店舗向けの計の下の前年の行と同じ数）
     var items = []; g.cats.forEach(function (c) { c.items.forEach(function (it) { items.push(it); }); });
-    // 計画も売れた数も無い店・商品は出さない（バイヤーの進捗リストと同じ・計画の無い店や計画 0 の商品で列と塊を空けない。PO 12/15）
+    // 計画も売れた数も無い商品は出さない（計画 0 の商品で塊を空けない。PO 12/15）。店は、計画が無くても全店を出す（PO 12/23）
     var live = function (cell) { return !!cell && !cell.blank && ((cell.plan || 0) > 0 || cell.q.some(function (x) { return !!x; }) || !!cell.ap || cell.moved); }; // 全部よその店へ移した店も、移動の行を見せるため出す
     items = items.filter(function (it) { return g.stores.some(function (s) { return live(s.cells.get(it.jan)); }); });
-    g.stores = g.stores.filter(function (s) { return items.some(function (it) { return live(s.cells.get(it.jan)); }); });
     if (!items.length) throw fail(opts.area + 'に、' + plan.name + 'の商品がありません。');
     if (!g.stores.length) throw fail(opts.area + 'に、' + plan.name + 'を扱う店がありません。');
     var sty = Styles(tpl.styles);
@@ -286,7 +290,7 @@
     function lyOf(pick, i) {
       var s = 0, any = false;
       g.cats.forEach(function (c) {
-        c.items.forEach(function (it) { if (!picked(pick, c, it)) return; allStores.forEach(function (st) { var cell = st.cells.get(it.jan); var x = cell && cell.lyDay ? cell.lyDay[i] : null; if (x !== null && x !== undefined) { any = true; s += x; } }); });
+        c.items.forEach(function (it) { if (!picked(pick, c, it)) return; g.stores.forEach(function (st) { var cell = st.cells.get(it.jan); var x = cell && cell.lyDay ? cell.lyDay[i] : null; if (x !== null && x !== undefined) { any = true; s += x; } }); });
       });
       return any ? s : null;
     }
@@ -294,7 +298,7 @@
     function lySameOf(pick) {
       var s = 0, any = false;
       g.cats.forEach(function (c) {
-        c.items.forEach(function (it) { if (!picked(pick, c, it)) return; allStores.forEach(function (st) { var cell = st.cells.get(it.jan); if (!cell || !cell.lyDay) return; var x = g.hasLy ? cell.lySame : cell.lyS; if (x !== null && x !== undefined) { any = true; s += x; } }); });
+        c.items.forEach(function (it) { if (!picked(pick, c, it)) return; g.stores.forEach(function (st) { var cell = st.cells.get(it.jan); if (!cell || !cell.lyDay) return; var x = g.hasLy ? cell.lySame : cell.lyS; if (x !== null && x !== undefined) { any = true; s += x; } }); });
       });
       return any ? s : null;
     }
