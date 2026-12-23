@@ -172,7 +172,7 @@
     var storeBy = new Map(planBook.stores.map(function (s) { return [String(s.code), s]; }));
     var codes = v.stores.filter(function (c) { var s = storeBy.get(c); return s && s.area === opts.area; }) // 画面と同じ店
       .sort(function (a, b) { return storeBy.get(a).order - storeBy.get(b).order; });
-    var codeSet = new Set(codes);
+    var codeSet = new Set(codes), noPlan = new Set(v.noPlan);
     var items = plan.items.filter(function (it) {
       if (it.areas && it.areas.indexOf(opts.area) >= 0) return true;
       return Object.keys(it.deliv || {}).some(function (c) { return codeSet.has(c); });
@@ -223,11 +223,11 @@
           if (lyAny) { cell.lyPlan = lp; cell.lySame = asOf ? lyq : null; }
         }
         // 前年の計画が無い商品群: 前年同日までの売れた数（計画か今年の売れた数がある所だけ・前年に行の無い所は空＝画面の buildView と同じ。PO 12/17）
-        if (!hasLy && !blank && ((cell.plan || 0) > 0 || cell.q.some(function (x) { return !!x; }) || cell.ap)) cell.lyS = S.lySame(ledger, it.jan, code, opts.area, flatDays, asOf);
+        if (!hasLy && !blank && ((cell.plan || 0) > 0 || cell.q.some(function (x) { return !!x; }) || cell.ap || noPlan.has(code))) cell.lyS = S.lySame(ledger, it.jan, code, opts.area, flatDays, asOf);
         // 前年の日ごとの数（計の下の「前年」の行・PO 12/21）: 前年同日と同じ店×商品だけ（前年の計画がある商品群＝前年の計画と前年の数がある所・ほか＝計画か今年の売れた数がある所）。
         //   列ごとに前年の同じ月日の和（今年の実績の最後の日より後も＝前年の進み方を先まで見せる）・前年の行が1日も無い列は空
         cell.lyDay = null;
-        if (hasLy ? cell.lyPlan !== null : (!blank && ((cell.plan || 0) > 0 || cell.q.some(function (x) { return !!x; }) || cell.ap))) cell.lyDay = lyDays.map(function (ds) { return lyCol(it.jan, code, ds); });
+        if (hasLy ? cell.lyPlan !== null : (!blank && ((cell.plan || 0) > 0 || cell.q.some(function (x) { return !!x; }) || cell.ap || noPlan.has(code)))) cell.lyDay = lyDays.map(function (ds) { return lyCol(it.jan, code, ds); });
         cells.set(it.jan, cell);
       });
       return { code: code, name: s.short, cells: cells };
@@ -513,8 +513,19 @@
    *   find(店, JAN, 日) → { sheet, r, c }（無ければ null）／hit(シート, 行) → { jan, code }（商品の行でなければ null・エリア計は code が空） */
   function atOf(sheets, g) {
     var colOf = {}; g.mDays.forEach(function (d) { colOf[d] = 13; }); g.spans.forEach(function (ds, i) { ds.forEach(function (d) { colOf[d] = 14 + i; }); }); // M＝まとめ・N〜＝日の列
+    var cols = function (dates) { return Array.from(new Set(dates.map(function (d) { return colOf[d]; }).filter(Boolean))); };
     return {
-      row: function (jan) { var r = sheets[0].itemRows[jan]; return r ? { sheet: 0, r: r, c: 4 } : null; }, // 探す欄が飛ぶ先＝エリア計の商品名の升
+      // 商品名の升（探す欄が飛ぶ先＝エリア計。シートを渡すと、その店のシートの行・その店で扱わない商品は null）
+      row: function (jan, sheet) {
+        var i = sheet || 0, r = sheets[i] && sheets[i].itemRows[jan]; if (!r) return null;
+        if (i) { var c = g.stores[i - 1].cells.get(jan); if (!c || c.blank || !((c.plan || 0) > 0 || c.ap || c.q.some(Boolean))) return null; }
+        return { sheet: i, r: r, c: 4 };
+      },
+      // その日々の数の升（届いていない日の印）: 商品の行×その日の列。店のシートは、その店で扱う商品だけ
+      days: function (jan, dates, sheet) { var p = this.row(jan, sheet); return p ? cols(dates).map(function (c) { return { r: p.r, c: c }; }) : []; },
+      heads: function (dates) { return cols(dates).map(function (c) { return { r: 6, c: c }; }); }, // その日々の見出しの升
+      store: function (code, sheet) { return sheet && String(g.stores[sheet - 1].code) === String(code) ? [{ r: 5, c: 12 }] : []; }, // 店の名前の升（店のシートの上）
+      tab: function (code) { return g.stores.findIndex(function (s) { return String(s.code) === String(code); }) + 1; }, // その店のシートの番号（無ければ 0）
       find: function (code, jan, date) { var i = g.stores.findIndex(function (s) { return String(s.code) === String(code); }); var r = i < 0 ? 0 : sheets[i + 1].itemRows[jan]; return r && colOf[date] ? { sheet: i + 1, r: r, c: colOf[date] } : null; },
       hit: function (sheet, r) { var m = sheets[sheet] ? sheets[sheet].itemRows : {}; var j = Object.keys(m).find(function (x) { return m[x] === r || m[x] + 1 === r; }); return j ? { jan: j, code: sheet ? String(g.stores[sheet - 1].code) : '' } : null; }
     };

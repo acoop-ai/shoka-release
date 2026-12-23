@@ -12,8 +12,9 @@
 <link rel="manifest" href="home/manifest.webmanifest?v=483aa9ed">
 <meta name="apple-mobile-web-app-title" content="消化率表">
 <!-- /home-icon -->
-<link rel="stylesheet" href="mitsubachi.css?v=0.6.2">
-<link rel="stylesheet" href="styles.css?v=0.6.2">
+<link rel="stylesheet" href="mitsubachi.css?v=0.6.3">
+<link rel="stylesheet" href="popwin.css?v=0.6.3">
+<link rel="stylesheet" href="styles.css?v=0.6.3">
 </head>
 <body>
 <header class="top" role="banner">
@@ -61,7 +62,7 @@
         <details class="allf cov1" id="covDet">
           <summary><span id="covSum">入っている日の表</span></summary>
           <div class="covwrap" aria-label="入っている日"><table class="cov" id="cov"></table></div>
-          <p class="covnote">数＝その日に入っている計画の商品（下の一覧と同じ数）。押すと下の一覧のその日へ。黄＝計画のある商品に、まだ入っていない物がある（重ねると名前が出ます）。空き＝まだ入っていない日（表では「未」）</p>
+          <p class="covnote">数＝その日に入っている計画の商品（下の一覧と同じ数）。押すと下の一覧のその日へ。黄＝計画のある商品に、まだ入っていない物がある（押すと商品と JAN が出ます）。空き＝まだ入っていない日（表では「未」）</p>
         </details>
         <div class="inwait" id="inWait"></div>
         <p class="sumline" id="intakeMsg" aria-live="polite"></p>
@@ -85,7 +86,7 @@
       <div class="tg"><label class="tl" for="start">日の列の始まり</label><select id="start"></select></div>
     </div>
     <h3 class="concl" id="concl"></h3>
-    <div id="notes"></div>
+    <div class="als" id="notes" aria-label="知らせ（押すと中身）"></div>
     <div class="outtop" id="outTop">
       <span class="hlm">出力はこちらから</span>
       <button type="button" class="btn main" id="outDept" disabled>この部門をすべて出力</button>
@@ -174,21 +175,22 @@
   </div>
 </div>
 
-<script src="vendor/zip.js?v=0.6.2"></script>
-<script src="vendor/xlsx.js?v=0.6.2"></script>
-<script src="vendor/formula.js?v=0.6.2"></script>
-<script src="vendor/book.js?v=0.6.2"></script>
-<script src="vendor/view.js?v=0.6.2"></script>
-<script src="engine/sellthrough.js?v=0.6.2"></script>
-<script src="engine/xl_calc.js?v=0.6.2"></script>
-<script src="engine/xl_pack.js?v=0.6.2"></script>
-<script src="engine/form_sample.js?v=0.6.2"></script>
-<script src="engine/form_shan.js?v=0.6.2"></script>
-<script src="engine/shan_tpl.js?v=0.6.2"></script>
-<script src="config.js?v=0.6.2"></script>
-<script src="mitsubachi.js?v=0.6.2"></script>
-<script src="app.js?v=0.6.2"></script>
-<script src="search-norm.js?v=0.6.2" defer></script>
-<script src="search-words.js?v=0.6.2" defer></script>
+<script src="vendor/zip.js?v=0.6.3"></script>
+<script src="vendor/xlsx.js?v=0.6.3"></script>
+<script src="vendor/formula.js?v=0.6.3"></script>
+<script src="vendor/book.js?v=0.6.3"></script>
+<script src="vendor/view.js?v=0.6.3"></script>
+<script src="engine/sellthrough.js?v=0.6.3"></script>
+<script src="engine/xl_calc.js?v=0.6.3"></script>
+<script src="engine/xl_pack.js?v=0.6.3"></script>
+<script src="engine/form_sample.js?v=0.6.3"></script>
+<script src="engine/form_shan.js?v=0.6.3"></script>
+<script src="engine/shan_tpl.js?v=0.6.3"></script>
+<script src="config.js?v=0.6.3"></script>
+<script src="mitsubachi.js?v=0.6.3"></script>
+<script src="popwin.js?v=0.6.3"></script>
+<script src="app.js?v=0.6.3"></script>
+<script src="search-norm.js?v=0.6.3" defer></script>
+<script src="search-words.js?v=0.6.3" defer></script>
 </body>
 </html>

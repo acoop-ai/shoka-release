@@ -132,10 +132,6 @@ select#start { height: 36px; border-radius: 8px; border: 1px solid var(--line); 
 h3.concl { font-size: 18px; margin: 14px 0 8px; }
 h3.concl .sub { font-size: 14px; font-weight: 400; color: var(--sub); margin-left: 8px; }
 .up { color: var(--good); } .down { color: var(--bad); }
-.notebox { border: 1px solid #f3c98b; background: var(--warn-bg); color: #5c3a00; border-radius: 10px; padding: 8px 12px; margin: 0 0 10px; font-size: 14px; }
-.notebox b { color: var(--warn); }
-.notebox details > summary { cursor: pointer; color: var(--warn); font-weight: 600; }
-.notebox ul { margin: 4px 0; padding-left: 20px; font-size: 13px; }
 /* 出力（主＝この部門をすべて・選んで出力・端に全部門を一括） */
 .outtop { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 6px 0 10px; }
 .outtop .btn[hidden] { display: none; }
@@ -361,3 +357,24 @@ header.top .find { flex: 0 1 300px; min-width: 96px; margin-left: 8px; }
 table.xl tr.fdrow > td { animation: fdrow 3s ease-in-out 2; } #xlWrap:focus { outline: none; }
 @media (prefers-reduced-motion: reduce) { table.xl tr.fdrow > td { animation: none; box-shadow: inset 0 0 0 999px rgba(245,158,11,.30); } }
 @media (max-width: 760px) { header.top .find { flex: 1 1 120px; margin-left: 0; } header.top .right { margin-left: 0; } header.top .name { display: none; } .findpop li { grid-template-columns: 1fr; } .findpop .fas { justify-content: flex-start; } .findpop .fa { width: 100%; } }
+
+/* 知らせ（0.6.3・PO 2026-12-23）: 出しておくのは札だけ・押すとすぐ横に中身（小窓＝popwin.css） */
+.als { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; } .als:empty { display: none; }
+.al { min-height: 34px; padding: 4px 14px; border: 1px solid var(--line, #cbd5e1); border-radius: 17px; background: #fff; color: var(--sub); font: inherit; font-size: 14px; cursor: pointer; }
+.al b { margin-left: 2px; } .al::after { content: "▸"; margin-left: 6px; font-size: 12px; }
+.al.warn { border-color: #f3c98b; background: var(--warn-bg); color: var(--warn); font-weight: 600; } .al.warn:hover { background: #ffe9c7; } .al.mild:hover, .al.mute:hover { background: #f1f5f9; }
+.al.mute { border-color: transparent; background: transparent; }
+.al.pw-on, .cvb.pw-on { box-shadow: 0 0 0 3px var(--focus); }
+#covSum .tag { border: 0; font: inherit; font-size: 12px; font-weight: 700; padding: 2px 10px; cursor: pointer; }
+.cnt.lack, #planTree a[aria-current] .cnt.lack { background: var(--warn-bg); color: var(--warn); } .cnt.lack i { margin-right: 4px; font-style: normal; font-size: 11px; font-weight: 700; }
+.pw { --pw-warn: #d97706; } .pw h3 { margin: 0 0 6px; font-size: 16px; } .pw h3:not(:first-child) { margin-top: 14px; padding-top: 10px; border-top: 1px solid #e2e8f0; } .pw h4 { margin: 10px 0 2px; font-size: 14px; }
+.pw p { margin: 4px 0; } .pw .dd { color: var(--warn); } .pw .nt { color: var(--sub); font-size: 13px; } .pw .big { font-size: 15px; font-weight: 600; } .pw .fix { margin-top: 8px; padding: 8px 10px; border-radius: 8px; background: #f1f5f9; }
+.pw .btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; } .pw ul { margin: 2px 0 6px; padding-left: 20px; } .pw .jan { color: var(--sub); font-size: 13px; } .pw summary { cursor: pointer; color: var(--brand); }
+/* 表の中の印（表は Excel と同じ 70% などで出る＝字と印はその分大きく） */
+table.xl td[data-al] { cursor: pointer; } table.xl td.ald { background-image: repeating-linear-gradient(135deg, rgba(194,65,12,.38) 0 4px, transparent 4px 11px) !important; }
+table.xl td.alc:not(.fz):not(.st), .xlpane.nofz table.xl td.alc:not(.st) { position: relative; } table.xl td.pw-on, .alb.pw-on { outline: 3px solid var(--focus); outline-offset: -3px; }
+.alb { border: 1px solid #d97706; background: #fff3dc; color: #92400e; font-family: inherit; font-weight: 700; line-height: 1.2; cursor: pointer; white-space: nowrap; } .alb:hover { background: #ffe0ad; }
+.alb.name { font-size: 17px; padding: 0 10px; border-radius: 10px; } .alb.head { position: absolute; right: 1px; top: 1px; z-index: 1; width: 24px; height: 22px; padding: 0; border-radius: 6px; font-size: 15px; }
+.alb.day0 { position: absolute; right: 0; top: 0; z-index: 1; width: 22px; height: 100%; padding: 0; border: 0; background: linear-gradient(225deg, #c2410c 9px, transparent 9.5px); } .alb.day0:hover { background: linear-gradient(225deg, #c2410c 13px, transparent 13.5px); }
+.tb[data-m]::after { content: attr(data-m); margin-left: 6px; padding: 0 6px; border-radius: 8px; background: var(--warn-bg); color: var(--warn); font-size: 11px; font-weight: 700; }
+.lgd.alk i { display: inline-block; width: 18px; height: 12px; margin-right: 5px; border: 1px solid #d97706; vertical-align: -1px; background: repeating-linear-gradient(135deg, rgba(194,65,12,.5) 0 3px, #fff 3px 7px); }

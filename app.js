@@ -8,7 +8,7 @@
   'use strict';
   var C = window.APP_CONFIG || {};
   var S = window.Shoka, F = window.ShokaFormSample, FS = window.ShokaFormShan, BK = window.BumonBook, V = window.BumonView, X = window.YakuinXlsx;
-  var APP_BUILD = 'shoka-web-0.6.2'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
+  var APP_BUILD = 'shoka-web-0.6.3'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
   var MB = window.Mitsubachi || null; // ミツバチの部品（_共通/ミツバチ の写し・直すのは正だけ）
   var SESSION_KEY = 'shoka-session-v1';
   // 表の形（PO 2026-12-21）: 店舗向け＝見本 3-1/3-2 の形（店ごとのシート）・本部向け＝バイヤーの進捗リストの縦の形。その人のブラウザが覚え、どの商品群も出力も同じ形
@@ -336,7 +336,9 @@
     });
     return best ? { items: all, rec: best, n: n } : null;
   }
+  var cov = { cell: new Map(), hole: [], part: [] }; // 入っている日の表の、押すと出す中身
   function renderIntake() {
+    PopWin.close(); cov = { cell: new Map(), hole: [], part: [] };
     var y = st.book.year; var recs = st.ledger.recs; countTaken();
     $('cnt-files').textContent = recs.length;
     $('allSum').textContent = '入っている実績（' + recs.length + '本）';
@@ -349,24 +351,25 @@
     [[y, '今年'], [y - 1, '前年']].forEach(function (yy) {
       var end = ''; var short = new Set(), hole = new Set();
       areas.forEach(function (a, i) {
-        var got1 = false, gap = [];
+        var got1 = false, gap = [], myHole = [], lack = new Map();
         h += '<tr' + (i ? '' : ' class="yr"') + '>' + (i ? '' : '<th class="y" scope="rowgroup" rowspan="' + areas.length + '">' + yy[1] + '</th>') + '<th class="a" scope="row">' + esc(a) + '</th>';
         var items = areaItems(a).filter(function (k) { return hasPlan(k.it, a); }).map(function (k) { return { p: k.p, it: k.it, from: saleFrom(k.p, k.it, a) }; });
         days.forEach(function (d) {
           var dd = yy[0] === y ? d : S.lastYear(d); var x = dayIn(byDay.get(dd), i);
-          if (x) { got1 = true; gap.forEach(function (g) { hole.add(g); }); gap = []; if (d > end) end = d; } else if (got1) gap.push(d); // 抜け＝入っている日と日の間の、入っていない日
+          if (x) { got1 = true; gap.forEach(function (g) { hole.add(g); myHole.push(g); }); gap = []; if (d > end) end = d; } else if (got1) gap.push(d); // 抜け＝入っている日と日の間の、入っていない日
           var got = x ? new Set(x.items.map(function (k) { return k.it; })) : null;
           var miss = x ? items.filter(function (k) { return !got.has(k.it) && d >= k.from && d <= k.p.sell_end; }) : []; // 計画があって、その日に売っているのに、入っていない商品（あれば黄）
-          if (miss.length) short.add(d);
-          var tip = md(dd) + ' ' + a + (x ? '：' + x.items.length + '品が入っている' + (x.n > 1 ? '（' + x.n + '本）' : '') + '。押すと下の一覧のその日へ' + (miss.length ? '\n入っていない計画の商品 ' + miss.length + '品: ' + miss.slice(0, 8).map(function (k) { return k.it.name; }).join('、') + (miss.length > 8 ? ' ほか' : '') : '') : '：まだ入っていない');
+          if (miss.length) { short.add(d); cov.cell.set('cv:' + dd + '|' + i, { d: dd, a: a, key: x.rec.key, its: miss.map(function (k) { return k.it; }) }); miss.forEach(function (k) { if (!lack.has(k.it)) lack.set(k.it, []); lack.get(k.it).push(d); }); }
+          var tip = md(dd) + ' ' + a + (x ? '：' + x.items.length + '品が入っている' + (x.n > 1 ? '（' + x.n + '本）' : '') + '。' + (miss.length ? '入っていない商品 ' + miss.length + '品（押すと中身）' : '押すと下の一覧のその日へ') : '：まだ入っていない');
           h += '<td class="' + (!x ? 'none' : miss.length ? 'part' : 'have') + (d === today && yy[0] === y ? ' today' : '') + '" title="' + esc(tip) + '">' +
-            (x ? '<button type="button" class="cvb" tabindex="-1" data-go="' + esc(x.rec.key) + '" data-a="' + esc(a) + '">' + x.items.length + '</button>' : '') + '</td>'; // 矢印の動きは下の一覧で（Tab で 600 個を通らない）
+            (x ? '<button type="button" class="cvb" tabindex="-1" ' + (miss.length ? 'data-al="cv:' + dd + '|' + i + '"' : 'data-go="' + esc(x.rec.key) + '" data-a="' + esc(a) + '"') + '>' + x.items.length + '</button>' : '') + '</td>'; // 矢印の動きは下の一覧で（Tab で 600 個を通らない）
         });
-        h += '</tr>';
+        h += '</tr>'; var nm = yy[1] + ' ' + a;
+        if (myHole.length) cov.hole.push({ t: nm, days: myHole }); if (lack.size) cov.part.push({ t: nm, list: Array.from(lack, function (z) { return { it: z[0], days: z[1] }; }) });
       });
       if (end) ends.push(yy[1] + ' ' + md(end) + ' まで'); parts += short.size; holes += hole.size;
     });
-    $('covSum').innerHTML = '入っている日の表' + (ends.length ? '（' + ends.join('・') + '）' : '') + (holes ? '<span class="tag ng">抜け ' + holes + '日</span>' : '') + (parts ? '<span class="tag part">入っていない商品あり</span>' : '');
+    $('covSum').innerHTML = '入っている日の表' + (ends.length ? '（' + ends.join('・') + '）' : '') + (holes ? '<button type="button" class="tag ng" data-al="covH" aria-haspopup="dialog">抜け ' + holes + '日</button>' : '') + (parts ? '<button type="button" class="tag part" data-al="covP" aria-haspopup="dialog">入っていない商品あり</button>' : '');
     $('cov').innerHTML = h + '</tbody>';
     covEnd();
     renderFiles();
@@ -544,12 +547,20 @@
     $('start').innerHTML = days.map(function (d) { return '<option value="' + d + '"' + (d === v.start ? ' selected' : '') + '>' + md(d) + '（' + WD[wd(d)] + '）' + (d === dflt ? ' 標準' : '') + '</option>'; }).join('');
   }
   var rateCache = { key: null, map: new Map() };
+  /** 実績が届いていないことの短い字（目次の「未」・PO 2026-12-23）。そろっていれば ''。旧JAN は数えない */
+  function lackText(v) {
+    if (!v.asOf) return ''; var out = [], L = v.lacks;
+    if (v.missDays.length) out.push('実績が届いていない日 ' + v.missDays.length + '日');
+    if (L.length) out.push('実績が届いていない商品 ' + L.length + '品');
+    if (v.silent.length) out.push('実績が届いていない店 ' + v.silent.length + '店');
+    return out.join('・');
+  }
   function planRate(p) { // 目次の消化率（選んでいるエリアの数＝見出しと同じ）。実績が変わったときだけ数え直す
     var key = p.id + '|' + st.area;
     if (rateCache.key !== st.ver) rateCache = { key: st.ver, map: new Map() };
     if (!rateCache.map.has(key)) {
       var v = S.buildView(st.book, p, st.ledger, { area: st.area || '全部' }); var t = v.total; var ai = asOfIdx(v);
-      rateCache.map.set(key, ai < 0 ? null : cum(t.q, ai) / (t.plan || 1));
+      rateCache.map.set(key, { r: ai < 0 ? null : cum(t.q, ai) / (t.plan || 1), lack: lackText(v) });
     }
     return rateCache.map.get(key);
   }
@@ -560,8 +571,8 @@
       var ps = st.book.plans.filter(function (p) { return p.dept === d && inArea(p, st.area); }); if (!ps.length) return;
       h += '<li class="dh">' + esc(d) + '</li>';
       ps.forEach(function (p) {
-        var r = planRate(p);
-        h += '<li><a href="#view" data-plan="' + esc(p.id) + '"' + (p.id === st.planId ? ' aria-current="true"' : '') + '><span>' + esc(p.name) + '</span><span class="cnt">' + (r == null ? '—' : pct(r)) + '</span></a></li>';
+        var x = planRate(p), r = x.r;
+        h += '<li><a href="#view" data-plan="' + esc(p.id) + '"' + (p.id === st.planId ? ' aria-current="true"' : '') + '><span>' + esc(p.name) + '</span><span class="cnt' + (r != null && x.lack ? ' lack" title="' + esc(x.lack) : '') + '">' + (r != null && x.lack ? '<i>未</i>' : '') + (r == null ? '—' : pct(r)) + '</span></a></li>';
       });
     });
     $('planTree').innerHTML = h;
@@ -607,28 +618,95 @@
     } else {
       $('concl').innerHTML = esc(title) + '：今年の実績はまだ入っていません<span class="sub">計画 ' + int(t.plan) + ' 個・' + (p.first_delivery ? '初回の納品 ' + md(p.first_delivery) : '納品日は計画表に無し') + '・販売の終わり ' + md(p.sell_end) + (lyRate != null ? '・前年の最終の消化率 ' + pct(lyRate) : '') + '</span>';
     }
-    // 知らせ（見比べ・直し方を添える）
-    var notes = '';
-    if (v.missDays && v.missDays.length) {
-      notes += '<div class="notebox"><b>実績がまだ入っていない日 ' + v.missDays.length + '日</b>（' + esc(dayRanges(v.missDays)) + '・Excel では空き）。その日の単品別店舗別実績を1日ずつ入れると数えられます。</div>';
+    st.lyShown = lyShown; renderAlerts(p, v);
+  }
+
+  // ---------- 知らせ（PO 2026-12-23: 出しておくのは札だけ・押すと、すぐ横に中身） ----------
+  // 数字の下の札・表の升・入っている日の表が、同じ中身（alertOf）を小窓（PopWin＝_共通/小窓）で出す。中身の鍵:
+  //   L 実績が届いていない商品（i:JAN＝その商品だけ）・D 届いていない日・S 実績が届いていない店・P 計画が届いていない店（s:店＝その店だけ）・Y 前年の日・N 残数マイナス・C 計画表・G 出していない店
+  //   covH・covP・cv:日|エリア＝「入っている日の表」の抜け・入っていない商品・黄色の升
+  function renderAlerts(p, v) {
+    var h = [], nOld = v.notAsked.length - v.lacks.length, chk = checksOf(p); PopWin.close();
+    var add = function (key, tone, t, n) { h.push('<button type="button" class="al ' + tone + '" data-al="' + key + '" aria-haspopup="dialog" aria-expanded="false">' + t + ' <b>' + n + '</b></button>'); };
+    if (v.missDays.length) add('D', 'warn', '実績が届いていない日', v.missDays.length + '日');
+    if (v.lacks.length) add('L', 'warn', '実績が届いていない商品', v.lacks.length + '品');
+    else if (nOld) add('L', 'mild', '取り出しに無い旧JAN', nOld + '品');
+    if (v.silent.length) add('S', 'warn', '実績が届いていない店', v.silent.length + '店');
+    if (v.noPlan.length) add('P', 'warn', '計画が届いていない店', v.noPlan.length + '店');
+    if (st.lyShown && v.lyMissDays.length) add('Y', 'mild', '前年の実績が無い日', v.lyMissDays.length + '日');
+    if (v.total.neg) add('N', 'mild', '残数がマイナス', v.total.neg + 'か所');
+    if (chk.length) add('C', 'mild', '計画表に確かめの要る商品', chk.length + '品');
+    if (v.gone.length) add('G', 'mute', '出していない店', v.gone.length + '店');
+    $('notes').innerHTML = h.join('');
+  }
+  function daysHtml(ds) { return '<b class="dd">' + esc(dayRanges(ds)) + '</b>（' + ds.length + '日）'; }
+  function itemLi(it) { return '<li>' + esc(it.name) + ' <span class="jan">' + esc(it.jan) + '</span></li>'; }
+  /** 商品と日の並びを、同じ日の物どうしにまとめて出す（多い所はたたむ） */
+  function lackGroups(list) {
+    var g = new Map(); list.forEach(function (x) { var k = x.days.join(); if (!g.has(k)) g.set(k, { days: x.days, its: [] }); g.get(k).its.push(x.it); });
+    return Array.from(g.values()).sort(function (a, b) { return b.days.length - a.days.length; }).map(function (x) {
+      var li = x.its.map(itemLi); return '<p>' + daysHtml(x.days) + (x.its.length > 1 ? '・' + x.its.length + '品' : '') + '</p><ul>' + li.slice(0, 8).join('') + '</ul>' + (li.length > 8 ? '<details><summary>ほか ' + (li.length - 8) + '品</summary><ul>' + li.slice(8).join('') + '</ul></details>' : '');
+    }).join('');
+  }
+  function fixHtml(text, jans) {
+    return '<p class="fix">' + text + '</p><p class="btns">' + (jans && jans.length ? '<button type="button" class="btn sm" data-copy="' + esc(jans.join(',')) + '">JAN を写す' + (jans.length > 1 ? '（' + jans.length + '品）' : '') + '</button>' : '') + '<button type="button" class="btn sm" data-jump="drop">「1 実績を入れる」へ</button></p>';
+  }
+  var TAKE = '「単品別店舗別実績」を、';
+  function soldOf(nodes) { return nodes.reduce(function (t, n) { return t + n.q.reduce(function (a, b) { return a + b; }, 0); }, 0); }
+  /** 店1つの中身（計画が届いていない・実績が届いていない） */
+  function storeHtml(code) {
+    var v = st.view, np = v.noPlan.indexOf(code) >= 0, sl = v.silent.find(function (x) { return x.code === code; }), h = '';
+    var nd = null; v.areas.forEach(function (a) { a.children.forEach(function (n) { if (n.code === code) nd = n; }); });
+    if (sl) h += '<p>実績が届いていない日 ' + daysHtml(sl.days) + '</p><p class="nt">どの商品の数も、1つも届いていません（休みの日なら、このままで合っています）。</p>' + fixHtml('営業していた日なら、' + TAKE + '店舗「全て」でその日の分を取り直して入れます。');
+    if (np) {
+      var q = nd ? soldOf([nd]) : 0;
+      h += '<p>この商品群の<b>計画が届いていません</b>。消化率は出せないので、売れた数と前年比で見ます。</p><p>' + (v.asOf ? md(v.asOf) + ' まで 売れた ' + int(q) + ' 個' + (nd && nd.lySHas ? '・前年同日 ' + int(nd.lyS) + ' 個' + (nd.lyS ? '・前年比 ' + ratioHtml(q / nd.lyS) : '') : '') : '今年の実績はまだありません') + '</p><p class="fix">計画のある店なら、計画表にこの店の数を足すと、消化率も出ます。</p>';
     }
-    if (lyShown && v.lyMissDays && v.lyMissDays.length) {
-      notes += '<div class="notebox"><b>前年の実績がまだ入っていない日 ' + v.lyMissDays.length + '日</b>（' + esc(dayRanges(v.lyMissDays)) + '・前年と比べる数に入っていません）。前年の同じ日の単品別店舗別実績を入れると数えられます。</div>';
+    return h;
+  }
+  /** 鍵 → { t 題, h 中身 } */
+  function alertOf(key) {
+    var v = st.view, p = plan(), k = key.slice(0, 2), id = key.slice(2);
+    if (k === 'i:') {
+      var x = v.lacks.find(function (y) { return y.it.jan === id; }); if (!x) return null; var no = new Set(x.days);
+      var js = [id].concat(x.it.olds || []), has = S.daysBetween(v.begin, v.asOf).filter(function (d) { return !no.has(d) && js.some(function (j) { return st.ledger.has(d, j, st.area); }); });
+      return { t: x.it.name, h: '<p class="jan">' + esc(id) + '</p><p>実績が届いていない日 ' + daysHtml(x.days) + '</p><p>届いている日 ' + (has.length ? daysHtml(has) : 'なし') + '</p><p class="nt">売れた数と消化率は、届いている日の分だけです。</p>' + fixHtml(TAKE + 'この JAN・店舗「全て」で、届いていない日を1日ずつ取って入れると合います。', [id]) };
     }
-    if (v.notAsked.length) {
-      var nOld = v.notAsked.filter(function (it) { return /（旧JAN）$/.test(it.name); }).length;
-      notes += '<div class="notebox"><b>実績の取り出しに入っていない商品 ' + v.notAsked.length + '品</b>（Excel では空き' + (nOld ? '・旧JAN ' + nOld + '品は数に入りません' : '') + '）。次の取り出しから「単品指定」に足すと数えられます。' +
-        '<details><summary>商品と JAN を見る</summary><ul>' + v.notAsked.map(function (it) { return '<li>' + esc(it.jan) + '　' + esc(it.name) + '</li>'; }).join('') + '</ul>' +
-        '<button type="button" class="btn sm" id="copyJan">JAN を写す（' + v.notAsked.length + '品）</button> <span id="copyMsg"></span></details></div>';
+    if (k === 's:') return { t: storeName(id), h: storeHtml(id) };
+    if (k === 'cv') { var c = cov.cell.get(key); return c && { t: md(c.d) + ' ' + c.a + '：入っていない商品 ' + c.its.length + '品', h: '<ul>' + c.its.map(itemLi).join('') + '</ul>' + fixHtml(TAKE + 'この JAN・店舗「全て」で、' + md(c.d) + 'の1日分を取って入れます。', c.its.map(function (it) { return it.jan; })) + '<p class="btns"><button type="button" class="btn sm" data-go="' + esc(c.key) + '" data-a="' + esc(c.a) + '">入っている商品を見る</button></p>' }; }
+    if (key === 'covH') return { t: '1本も入っていない日', h: cov.hole.map(function (r) { return '<p><b>' + esc(r.t) + '</b>　' + daysHtml(r.days) + '</p>'; }).join('') + fixHtml(TAKE + 'その日の分を1日ずつ取って入れます。') };
+    if (key === 'covP') return { t: '入っていない商品のある日', h: cov.part.map(function (r) { return '<h4>' + esc(r.t) + '</h4>' + lackGroups(r.list); }).join('') };
+    if (key === 'D') return { t: '実績が届いていない日', h: '<p>' + daysHtml(v.missDays) + '</p><p class="nt">この日の分は、売れた数に入っていません。</p>' + fixHtml(TAKE + 'その日の分を1日ずつ取って入れると、数えられます。') };
+    if (key === 'L') {
+      var olds = v.notAsked.filter(function (it) { return /（旧JAN）$/.test(it.name); });
+      return { t: v.lacks.length ? '実績が届いていない商品' : '取り出しに無い旧JAN', h: lackGroups(v.lacks) + (olds.length ? '<p><b>旧JAN</b>（取り出しに足すと、旧JAN で売れた分も数えます）</p><ul>' + olds.map(itemLi).join('') + '</ul>' : '') + (v.lacks.length ? '<p class="nt">売れた数と消化率は、届いている日の分だけです。</p>' : '') + fixHtml(TAKE + 'この JAN・店舗「全て」で、届いていない日を1日ずつ取って入れると合います。', v.notAsked.map(function (it) { return it.jan; })) };
     }
-    if (t.neg) notes += '<div class="notebox"><b>残数がマイナスの商品×店 ' + t.neg + '</b>＝送り込みより前に仕入れを起こしていた、と判定しています（Excel の残数のマイナス）。</div>';
+    if (key === 'S') return { t: '実績が届いていない店', h: v.silent.map(function (x) { return '<p><b>' + esc(storeName(x.code)) + '</b>　' + daysHtml(x.days) + '</p>'; }).join('') + '<p class="nt">その日は、どの商品の数も1つも届いていません（休みの日なら、このままで合っています）。</p>' + fixHtml('営業していた日なら、' + TAKE + '店舗「全て」でその日の分を取り直して入れます。') };
+    if (key === 'P') return { t: '計画が届いていない店', h: '<p class="big">' + v.noPlan.map(function (c) { return esc(storeName(c)); }).join('・') + '</p><p>表には出しています。消化率は出せないので、売れた数と前年比で見ます。</p><p class="fix">計画のある店なら、計画表にこの店の数を足すと、消化率も出ます。</p>' };
+    if (key === 'G') return { t: '出していない店', h: '<p class="big">' + v.gone.map(function (c) { return esc(storeName(c)); }).join('・') + '</p><p>閉店した店か、計画にも実績（今年・前年）にも1度も出てこない店です。計画か実績が入ると、表に出ます。</p>' };
+    if (key === 'Y') return { t: '前年の実績が無い日', h: '<p>' + daysHtml(v.lyMissDays) + '</p><p class="nt">前年と比べる数に、この日の分は入っていません。</p>' + fixHtml(TAKE + '前年の同じ日で1日ずつ取って入れると、数えられます。') };
+    if (key === 'N') return { t: '残数がマイナス ' + v.total.neg + 'か所', h: '<p>計画より多く売れた商品×店です。送り込みより前に仕入れを起こしていた、と判定しています。</p>' };
     var chk = checksOf(p);
-    if (chk.length) notes += '<div class="notebox"><b>計画表に確かめの要る商品 ' + chk.length + '品</b>' + (chk.some(function (c) { return c.rows.some(function (r) { return /入数|計算値/.test(r.what); }); }) ? '（数は「ケース×入数」で出しています）' : '') + '<details><summary>見る</summary><ul class="chk">' + chk.map(function (c) {
-      return '<li><b>' + esc(c.it.name) + '</b><span class="jan">' + esc(c.it.jan) + '</span><ul>' + c.rows.map(function (r) { return '<li>' + (r.stores.length ? '<span class="st">' + r.stores.map(esc).join('・') + '</span>：' : '') + esc(r.what) + '</li>'; }).join('') + '</ul></li>';
-    }).join('') + '</ul></details></div>';
-    $('notes').innerHTML = notes;
-    var c = $('copyJan');
-    if (c) c.onclick = function () { var txt = v.notAsked.map(function (it) { return it.jan; }).join('\n'); try { navigator.clipboard.writeText(txt).then(function () { $('copyMsg').textContent = '写しました'; }, function () { $('copyMsg').textContent = '写せませんでした'; }); } catch (e) { $('copyMsg').textContent = '写せませんでした'; } };
+    if (key === 'C') return { t: '計画表に確かめの要る商品', h: (chk.some(function (c) { return c.rows.some(function (r) { return /入数|計算値/.test(r.what); }); }) ? '<p class="nt">数は「ケース×入数」で出しています。</p>' : '') + '<ul class="chk">' + chk.map(function (c) {
+      return '<li><b>' + esc(c.it.name) + '</b> <span class="jan">' + esc(c.it.jan) + '</span><ul>' + c.rows.map(function (r) { return '<li>' + (r.stores.length ? '<span class="st">' + r.stores.map(esc).join('・') + '</span>：' : '') + esc(r.what) + '</li>'; }).join('') + '</ul></li>';
+    }).join('') + '</ul>' };
+    return null;
+  }
+  function openAlert(el) {
+    var ks = el.getAttribute('data-al').split(' '), it = ks.some(function (k) { return k.slice(0, 2) === 'i:'; }); // 商品の中身には、どの商品も届いていない日も入っている
+    var l = ks.filter(function (k) { return !(it && k === 'D'); }).map(alertOf).filter(function (x) { return x && x.h; }); if (!l.length) return;
+    PopWin.open(el, { cls: 'warn', label: l[0].t, html: l.map(function (x) { return '<h3>' + esc(x.t) + '</h3>' + x.h; }).join('') });
+  }
+  function wireAlerts() {
+    document.addEventListener('click', function (e) {
+      var c = e.target.closest('.pw [data-copy]'), j = e.target.closest('.pw [data-jump]'), g = e.target.closest('.pw [data-go]');
+      if (c) { var say = function (t) { c.textContent = t; }; try { navigator.clipboard.writeText(c.getAttribute('data-copy').split(',').join('\n')).then(function () { say('写しました'); }, function () { say('写せませんでした'); }); } catch (_) { say('写せませんでした'); } return; }
+      if (j) { PopWin.close(); jumpTo(j.getAttribute('data-jump')); return; }
+      if (g) { PopWin.close(); goFile(g.getAttribute('data-go'), g.getAttribute('data-a')); return; }
+      var t = e.target.closest('[data-al]'); if (!t || e.target.closest('.mvm')) return;
+      if (t.nodeName === 'TD' && mv.open && !e.target.closest('.alb')) return; // 移動の箱を開いている間は、升を押すと商品を選ぶ
+      openAlert(t);
+    });
   }
 
   // ---------- Excel の本（作る・見る・保存する） ----------
@@ -693,9 +771,7 @@
   function painted() { return new Promise(function (res) { var t = setTimeout(res, 80); requestAnimationFrame(function () { requestAnimationFrame(function () { clearTimeout(t); res(); }); }); }); }
   /** 作るのに 0.3 秒を超える見込みの本か（そのエリアの商品 × シートの数）。軽い本では出さない（ちらつかせない） */
   function heavyBook(p, area) {
-    var its = itemsOf(p, area), has = new Set();
-    its.forEach(function (it) { Object.keys(it.deliv || {}).forEach(function (c) { var s = st.idx.byCode.get(c); if (s && s.area === area) has.add(c); }); });
-    return its.length * (has.size + 1) >= HEAVY;
+    return itemsOf(p, area).length * (S.storesOf(st.book, p, st.ledger, area, st.book.year + '-12-01').codes.length + 1) >= HEAVY;
   }
   var xlH = null, xlText = '';
   function endXlWait() { if (xlH) xlH.end(); xlH = null; xlText = ''; $('xlWrap').classList.remove('waiting'); }
@@ -731,8 +807,10 @@
     if (want && want.name) { var wi = views.sheets.findIndex(function (s) { return s.name === want.name; }); if (wi >= 0) st.sheet = wi; }
     var i = Math.max(0, Math.min(st.sheet, views.sheets.length - 1));
     $('sheetTabs').innerHTML = views.sheets.map(function (s, j) { return '<button type="button" class="tb" data-sheet="' + j + '" aria-pressed="' + (j === i) + '">' + esc(s.name) + '</button>'; }).join('');
+    var sv = st.view, tabs = $('sheetTabs').children; // 店のシートの札にも（札の字はシートの名前のまま＝印は CSS で出す）
+    [[sv.noPlan, '計画なし'], [sv.silent.map(function (x) { return x.code; }), '実績なし']].forEach(function (q) { q[0].forEach(function (c) { var t = tabs[b.res.at.tab(c)]; if (t && b.res.at.tab(c)) t.setAttribute('data-m', q[1]); }); });
     $('xlBar').hidden = false;
-    $('xlCap').innerHTML = '<span class="hlm">この表で確認</span>' + esc(formName(b.form)) + '・シート「' + esc(views.sheets[i].name) + '」・保存する本と同じ中身<span class="lgd">空欄＝納品の前か、実績がまだ無い日 ／ 0＝売れなかった</span>' + (marksOf(b).has(i) ? '<span class="lgd mvl"><span class="mvk out">↑ 持ち出し</span><span class="mvk in">↓ 持ち込み</span>押すと相手の店へ</span>' : '');
+    $('xlCap').innerHTML = '<span class="hlm">この表で確認</span>' + esc(formName(b.form)) + '・シート「' + esc(views.sheets[i].name) + '」・保存する本と同じ中身<span class="lgd">空欄＝納品の前・計画の無い商品・実績がまだ無い日 ／ 0＝売れなかった</span>' + (alertRows(b, i).size ? '<span class="lgd alk"><i></i>届いていない所（押すと中身）</span>' : '') + (marksOf(b).has(i) ? '<span class="lgd mvl"><span class="mvk out">↑ 持ち出し</span><span class="mvk in">↓ 持ち込み</span>押すと相手の店へ</span>' : '');
     $('xlCap').hidden = false;
     var left = wrap.scrollLeft, top = wrap.scrollTop, same = dom.key === b.key;
     if (!same) { dom = { key: b.key, panes: {}, css: {} }; wrap.innerHTML = ''; }
@@ -757,6 +835,7 @@
     wrap.hidden = false;
     fitFrozen(pane, wrap);
     if (want) { wrap.scrollLeft = want.xl; wrap.scrollTop = want.xt; } else if (same) { wrap.scrollLeft = left; wrap.scrollTop = top; } // シートを替えても同じ所を見比べる
+    PopWin.place(); // 押した所が隠れたら（シートを替えたとき）、小窓も閉じる
     window.__shokaShown = { key: b.key, sheet: i, build: b.buildMs, total: b.ms, draw: b.draw, at: performance.now() }; // 速さを測る道具が読む
   }
   // 大きい表（縦の形の年末商材は約 1,200 行）は、結んだ升を切らない所で約 60 行ずつの塊（別々の表・同じ列の幅）に分ける。
@@ -1094,7 +1173,30 @@
   function arrowOf() { var s = document.createElementNS(SVGNS, 'svg'), p = document.createElementNS(SVGNS, 'path'); s.setAttribute('viewBox', '0 0 12 16'); s.setAttribute('class', 'mva'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', ARROW); s.appendChild(p); return s; }
   function markText(m, side) { return SIDE[side] + ' ' + storeName(side === 'out' ? m.to : m.from) + (side === 'out' ? 'へ ' : 'から ') + int(m.qty) + '個（' + md(m.date) + '）'; }
   /** 作った所（シート全体か、1つの塊）に矢印を置く。### の確かめ（fitNums）のあと */
+  /** 表の中の、届いていない所（画面だけ・保存する Excel には出さない）→ Map(行 → [{ c, key, kind, n }])。
+   *  kind: name＝商品名の下の「未 20日」・day＝その日の数の升（ななめの線）・day0＝日の見出しの升（線と角の三角）・head＝店の名前の升（「！」） */
+  function alertRows(b, i) {
+    if (!b.al) { if (!st.view || b.key !== bookKey(plan(), st.area)) return new Map(); b.al = []; b.view = st.view; }
+    if (b.al[i]) return b.al[i];
+    var m = b.al[i] = new Map(), at = b.res.at, v = b.view;
+    var add = function (l, key, kind, n) { l.forEach(function (x) { if (!m.has(x.r)) m.set(x.r, []); m.get(x.r).push({ c: x.c, key: key, kind: kind, n: n }); }); };
+    v.lacks.forEach(function (x) { var q = at.row(x.it.jan, i); if (!q) return; add([{ r: q.r + 1, c: q.c }], 'i:' + x.it.jan, 'name', x.days.length); add(at.days(x.it.jan, x.days, i), 'i:' + x.it.jan, 'day'); });
+    if (v.missDays.length) add(at.heads(v.missDays, i), 'D', 'day0');
+    new Set(v.noPlan.concat(v.silent.map(function (x) { return x.code; }))).forEach(function (c) { add(at.store(c, i), 's:' + c, 'head'); });
+    return m;
+  }
+  function putAlerts(b, i, part) {
+    var rows = b.models[i].rows, m = alertRows(b, i); if (!m.size) return;
+    for (var k = part ? part.__a : 0, z = part ? part.__z : rows.length; k < z; k++) (m.get(rows[k].r) || []).forEach(function (x) {
+      var td = cellAt(b, i, rows[k].r, x.c); if (!td) return; var had = td.getAttribute('data-al'); if (had && had.split(' ').indexOf(x.key) >= 0) return;
+      td.setAttribute('data-al', had ? had + ' ' + x.key : x.key); td.removeAttribute('title'); if (x.kind !== 'name' && x.kind !== 'head') td.classList.add('ald'); if (x.kind === 'day' || td.querySelector('.alb')) return;
+      var bt = document.createElement('button'); bt.type = 'button'; bt.className = 'alb ' + x.kind; bt.setAttribute('aria-haspopup', 'dialog'); bt.setAttribute('aria-expanded', 'false');
+      bt.textContent = x.kind === 'name' ? '未 ' + x.n + '日' : x.kind === 'head' ? '！' : ''; bt.setAttribute('aria-label', x.kind === 'name' ? '実績が届いていない日 ' + x.n + '日。押すと中身' : '届いていない物があります。押すと中身');
+      td.classList.add('alc'); td.insertBefore(bt, td.firstChild);
+    });
+  }
   function putMarks(b, i, part) {
+    putAlerts(b, i, part);
     (marksOf(b).get(i) || []).forEach(function (x) {
       if (part) { var k = rowAt(b.models[i], x.r); if (k === undefined || k < part.__a || k >= part.__z) return; }
       var td = cellAt(b, i, x.r, x.c); if (!td || td.querySelector('.mvm.' + x.side)) return;
@@ -1173,11 +1275,12 @@
       var s = e.target.closest('[data-mvsee]'), d = e.target.closest('[data-mvdel]');
       if (s) goMove(moveById(s.getAttribute('data-mvsee')), 'out', s); else if (d) cancelMove(d.getAttribute('data-mvdel'), d); else if (e.target.closest('#mvUndo') && !mv.busy) sendMove(mv.undo, '元に戻しました');
     });
+    wireAlerts();
     var w = $('xlWrap'), tip = $('mvTip');
     w.addEventListener('click', function (e) {
       var bt = e.target.closest('.mvm');
       if (bt) { var l = markIds(bt); if (l.length === 1) goMove(l[0], bt.getAttribute('data-side') === 'out' ? 'in' : 'out', bt); else { mv.from0 = bt.getBoundingClientRect(); showTip(bt, true); } return; }
-      var td = e.target.closest('table.xl td'); if (td && mv.open) pickFromTable(td);
+      var td = e.target.closest('table.xl td'); if (td && mv.open && !e.target.closest('.alb')) pickFromTable(td);
     });
     w.addEventListener('pointerover', function (e) { var bt = e.pointerType !== 'touch' && e.target.closest('.mvm'); if (bt) { mv.from0 = bt.getBoundingClientRect(); showTip(bt); } });
     w.addEventListener('pointerout', function (e) { if (e.target.closest('.mvm')) hideTipSoon(); });
@@ -1227,7 +1330,7 @@
     if (find.ver !== st.ver) { find.ver = st.ver; find.stats.clear(); }
     var k = x.p.id + '|' + x.it.jan + '|' + a, s = find.stats.get(k); if (s) return s;
     var v = S.buildView(st.book, Object.assign({}, x.p, { items: [x.it] }), st.ledger, { area: a }), t = v.total;
-    s = { plan: t.plan, q: t.q.reduce(function (m, n) { return m + n; }, 0), asOf: v.asOf, miss: v.missDays.length };
+    s = { plan: t.plan, q: t.q.reduce(function (m, n) { return m + n; }, 0), asOf: v.asOf, miss: new Set(v.missDays.concat(v.lacks.length ? v.lacks[0].days : [])).size };
     find.stats.set(k, s); return s;
   }
   function areaBtn(x, a) {
