@@ -1,5 +1,5 @@
 // 年末商品の消化率表の画面（0.3.0）: 会社の4ドメインでログイン → 窓口（GAS）から計画の本・ひな形・入れた実績を1回でもらう。
-//   1 実績を入れる＝ブラウザで読んで、計画の商品だけを窓口へ（同じ中身は何回入れても1回分）。
+//   1 実績を入れる＝ブラウザで読んで窓口へ。計画に無い商品も覚え、数えるのは計画の商品だけ（同じ中身は何回入れても1回分）。
 //   2 確かめて保存する＝保存する Excel（見本の形・式のまま）をそのまま描く（役員資料・部門損益と同じ Excel の表示の部品）。
 //     店舗間移動（0.6.0）＝商品・持ち出す店・持ち込む店・日・数を入れると、2つの店の計画（送り込みの数）が変わる。表の矢印を押すと相手の店へ。
 //   3 管理（PO だけ）＝計画の本・ひな形の入れ替えと記録。入れた実績を外すのも PO だけ（窓口が毎回確かめる。画面で隠すのは見た目だけ）。
@@ -8,7 +8,7 @@
   'use strict';
   var C = window.APP_CONFIG || {};
   var S = window.Shoka, F = window.ShokaFormSample, FS = window.ShokaFormShan, BK = window.BumonBook, V = window.BumonView, X = window.YakuinXlsx;
-  var APP_BUILD = 'shoka-web-0.6.4'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
+  var APP_BUILD = 'shoka-web-0.6.5'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
   var MB = window.Mitsubachi || null; // ミツバチの部品（_共通/ミツバチ の写し・直すのは正だけ）
   var SESSION_KEY = 'shoka-session-v1';
   // 表の形（PO 2026-12-21）: 店舗向け＝見本 3-1/3-2 の形（店ごとのシート）・本部向け＝バイヤーの進捗リストの縦の形。その人のブラウザが覚え、どの商品群も出力も同じ形
@@ -163,7 +163,8 @@
     tplCache = {}; books.clear();
     var b = ws.plan, recs = Array.isArray(ws.recs) ? ws.recs : [];
     if (b && Array.isArray(b.stores)) S.fillAreas(recs, S.StoreIndex(b.stores)); // エリアの抜けた帳票は、数のある店のエリアの分として数える（0.6.2）
-    st.ledger = new S.Ledger(recs, S.oldsOf(b)); st.ver++; // 旧JAN（計画の本の olds）の数も、その商品の数に足す
+    st.planJans = S.planJansOf(b); // 旧JAN も
+    st.ledger = new S.Ledger(recs.map(function (r) { return S.planView(r, st.planJans); }), S.oldsOf(b)); st.ver++; // 数えるのは、いまの計画の商品だけ（後から計画に足した商品も数える・0.6.5）。旧JAN（計画の本の olds）の数も、その商品の数に足す
     st.book0 = b && Array.isArray(b.plans) && Array.isArray(b.stores) ? b : null; // 元の計画の本。使うのは、店舗間移動を当てた st.book
     st.moves = Array.isArray(ws.moves) ? ws.moves : []; applyMoves(); // 前の窓口（0.3.x）は moves を返さない＝移動なし
     st.planInfo = ws.planInfo || null;
@@ -178,8 +179,6 @@
     }
     $('main').classList.remove('noplan');
     st.idx = S.StoreIndex(st.book.stores);
-    st.planJans = new Set();
-    st.book.plans.forEach(function (p) { p.items.forEach(function (it) { st.planJans.add(it.jan); (Array.isArray(it.olds) ? it.olds : []).forEach(function (o) { st.planJans.add(String(o)); }); }); }); // 旧JAN も窓口へ送る
     $('build').textContent = '計画の本: ' + String(st.book.made || '').replace('T', ' ') + ' 作成・' + st.book.plans.length + ' 商品群';
     if (bookAreas().indexOf(st.area) < 0) st.area = bookAreas()[0] || '';
     if (!plan()) {
@@ -191,7 +190,7 @@
     $('findQ').disabled = false; clearTimeout(find.prep); find.prep = setTimeout(prepFind, 1500); // 最初の表を先に出す（すぐ打たれたら、その場で作る）
   }
 
-  // ---------- 取り込み（ブラウザで読む → 計画の商品だけを窓口へ） ----------
+  // ---------- 取り込み（ブラウザで読む → 窓口へ） ----------
   var adding = false;
   async function addFiles(list) {
     var files = Array.from(list || []);
@@ -208,14 +207,15 @@
           if (!/\.xlsx$/i.test(f.name)) throw Object.assign(new Error(), { userMessage: 'xlsx ではありません。' });
           var rec = await S.readActual(new Uint8Array(await f.arrayBuffer()), st.idx);
           rec.name = f.name; rec.size = f.size;
-          var jans = rec.asked || Object.keys(rec.names);
-          var extra = jans.filter(function (j) { return !st.planJans.has(j); }).length;
-          slim(rec); // 窓口へは計画の商品だけ（ほかの商品の数は送らない・覚えない）
-          var c = st.ledger.classify(rec, st.book.year);
+          var keep = S.keepRec(rec, st.planJans); rec = keep.rec;
+          var view = S.planView(rec, st.planJans);
+          var c = st.ledger.classify(view, st.book.year);
+          var add = c.state === '同じ' ? S.notKept(st.ledger.recs, rec) : 0;
+          if (add) c = { state: '入れ替えた', note: '同じ中身です。計画に無い ' + add + '品も覚えました。' };
           row.state = c.state; row.note = c.note;
-          if (extra) row.note += '（計画に無い商品 ' + extra + '品は数えません）';
+          if (keep.extra && !add) row.note += keep.all ? '（計画に無い ' + keep.extra + '品は、計画に足したときに数えます）' : '（計画に無い ' + keep.extra + '品は覚えません）';
           if (rec.unmapped.length) row.note += ' ／ 店の名前が分からない列: ' + rec.unmapped.join('・') + '（この列は数えていません）';
-          if (c.state === '入れた' || c.state === '入れ替えた' || c.state === '古い') { row.rec = rec; send.push(row); }
+          if (c.state === '入れた' || c.state === '入れ替えた' || c.state === '古い') { row.rec = rec; row.view = view; send.push(row); }
         } catch (e) { row.note = e.userMessage || ('読めませんでした（' + e.message + '）'); }
       }
       // 窓口へ（40本・300万字ずつ）。返事の「入れた」「同じ」だけを台帳に足す
@@ -229,7 +229,7 @@
           var d = await callGAS('putActuals', { items: grp.map(function (r) { return r.rec; }) }, rid());
           (d.results || []).forEach(function (res) {
             var r = grp[res.i]; if (!r) return;
-            if (res.state === '入れた' || res.state === '同じ') { r.rec.key = res.key; r.rec.added = res.added; st.ledger.recs.push(r.rec); }
+            if (res.state === '入れた' || res.state === '同じ') { r.view.key = r.rec.key = res.key; r.view.added = r.rec.added = res.added; st.ledger.recs.push(r.view); }
             else { r.state = '使わない'; r.note = '窓口が受け取りませんでした（' + (res.note || '') + '）'; }
           });
           st.ledger._index(); st.ver++;
@@ -246,12 +246,6 @@
     $('intakeMsg').textContent = Object.keys(counts).map(function (k2) { return k2 + ' ' + counts[k2] + '本'; }).join('・');
     renderIntake();
     renderAll();
-  }
-  /** 計画の商品だけに絞る（数・名前・単品指定）。中身の印（hash）は読んだときの物のまま＝同じファイルは同じ印 */
-  function slim(rec) {
-    rec.facts = rec.facts.filter(function (f) { return st.planJans.has(f[0]); });
-    if (rec.asked) rec.asked = rec.asked.filter(function (j) { return st.planJans.has(j); });
-    var nm = {}; Object.keys(rec.names || {}).forEach(function (j) { if (st.planJans.has(j)) nm[j] = rec.names[j]; }); rec.names = nm;
   }
   async function removeRec(key) {
     if (!isPO()) return;
