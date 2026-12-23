@@ -133,12 +133,12 @@
       .filter(function (x) { return x && !/塗り|要確認|数量確定（ファイル名）|数量決定（シート名|数が文字で入力|店の見出し|入数が計画/.test(x); }).join('　');
   }
   /** 店舗間移動の注記（その店の分・移動日の順）: 「移動 12/22 吉井へ10・12/23 大胡から5（元の計画 30）」。移動が無ければ '' */
-  function moveNote(it, code, nameOf) {
+  function moveNote(it, code, nameOf, ap) { // ap＝店の計画が無く、エリアの合計の計画に足した
     var ms = (it.moves || []).filter(function (m) { return String(m.from) === String(code) || String(m.to) === String(code); });
     if (!ms.length) return '';
     return '移動 ' + ms.slice().sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }).map(function (m) {
       var out = String(m.from) === String(code); return md(m.date) + ' ' + nameOf(out ? m.to : m.from) + (out ? 'へ' : 'から') + m.qty;
-    }).join('・') + '（元の計画 ' + S.planBefore(it, code) + '）';
+    }).join('・') + (ap ? '（エリアの計画に足した数）' : '（元の計画 ' + S.planBefore(it, code) + '）');
   }
   function colIndex(s) { var n = 0; for (var i = 0; i < s.length; i++) n = n * 26 + (s.charCodeAt(i) - 64); return n; }
 
@@ -393,7 +393,7 @@
         put(r, 11, '数量'); put(r + 1, 11, '金額');
         setHt(r, Math.max(fit(r, 3, it.maker), fit(r, 4, it.name), fit(r, 5, it.spec)));
         itemRows[it.jan] = r;
-        var note = [noteOf(it.status), st ? moveNote(it, st.code, ctx.storeName) : ''].filter(Boolean).join('　');
+        var note = [noteOf(it.status), st ? moveNote(it, st.code, ctx.storeName, (st.cells.get(it.jan) || {}).ap) : ''].filter(Boolean).join('　');
         if (note) { put(r + 1, 4, note); setHt(r + 1, fit(r + 1, 4, note)); } // 長い注記も改行して全部見せる（止めた列の中ははみ出して見えないため）
         if (it.olds && it.olds.length) { var oj = '旧 ' + it.olds.join('・'); put(r + 1, 2, oj); setHt(r + 1, fit(r + 1, 2, oj)); } // 同じ商品の旧JAN（数に合算）を JAN の下に（PO 12/21）
         var cell = st ? st.cells.get(it.jan) : null;

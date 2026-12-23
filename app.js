@@ -8,7 +8,7 @@
   'use strict';
   var C = window.APP_CONFIG || {};
   var S = window.Shoka, F = window.ShokaFormSample, FS = window.ShokaFormShan, BK = window.BumonBook, V = window.BumonView, X = window.YakuinXlsx;
-  var APP_BUILD = 'shoka-web-0.6.6'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
+  var APP_BUILD = 'shoka-web-0.6.7'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
   var MB = window.Mitsubachi || null; // ミツバチの部品（_共通/ミツバチ の写し・直すのは正だけ）
   var SESSION_KEY = 'shoka-session-v1';
   // 表の形（PO 2026-12-21）: 店舗向け＝見本 3-1/3-2 の形（店ごとのシート）・本部向け＝バイヤーの進捗リストの縦の形。その人のブラウザが覚え、どの商品群も出力も同じ形
@@ -19,7 +19,7 @@
   var TPL_BASE = '首都圏';
   var WD = ['日', '月', '火', '水', '木', '金', '土'];
   var $ = function (id) { return document.getElementById(id); };
-  var st = { session: '', principal: null, book0: null, book: null, moves: [], moveBad: new Map(), moveOver: [], view: null, soldMap: null, want: null, soft: false, idx: null, tpl: {}, ledger: new S.Ledger([]), ver: 0, planJans: new Set(), dept: null, planId: null, area: '', start: '', sheet: 0, hist: [], wired: false, pick: new Set(), form: loadForm() };
+  var st = { session: '', principal: null, book0: null, book: null, moves: [], moveBad: new Map(), moveLand: new Map(), moveOver: [], view: null, soldMap: null, want: null, soft: false, idx: null, tpl: {}, ledger: new S.Ledger([]), ver: 0, planJans: new Set(), dept: null, planId: null, area: '', start: '', sheet: 0, hist: [], wired: false, pick: new Set(), form: loadForm() };
 
   // ---------- 小さな道具 ----------
   function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
@@ -496,10 +496,10 @@
   function inArea(p, a) { var as = areasOf(p); return !as.length || as.indexOf(a) >= 0; }
   /** そのエリアの最初の商品群（部門を渡すと、その部門の中） */
   function firstPlan(a, dept) { return st.book.plans.find(function (p) { return (!dept || p.dept === dept) && inArea(p, a); }) || null; }
-  /** まとめて出力するエリア＝同じ商品群を分け合うエリア（首都圏・北関東／北東北・宮城・山形） */
+  /** まとめて出力するエリア＝同じ商品群を分け合うエリア（首都圏・北関東／北東北・宮城・山形）。元の計画で決める（エリアをまたぐ移動で、関東と東北がつながらないように） */
   function areaGroup(a) {
     var has = new Set([a]);
-    st.book.plans.forEach(function (p) { var as = areasOf(p); if (as.indexOf(a) >= 0) as.forEach(function (x) { has.add(x); }); });
+    st.book0.plans.forEach(function (p) { var as = areasOf(p); if (as.indexOf(a) >= 0) as.forEach(function (x) { has.add(x); }); });
     return bookAreas().filter(function (x) { return has.has(x); });
   }
   /** エリアを替える。いまの商品群がそのエリアに無ければ、同じ部門の最初の商品群 → 無ければそのエリアの最初の商品群 */
@@ -523,7 +523,7 @@
   // ---------- 描く ----------
   function renderAll() {
     var p = plan(); if (!p) return;
-    if (!inArea(p, st.area)) st.area = areasOf(p)[0];
+    if (!inArea(p, st.area)) { st.area = areasOf(p)[0]; st.sheet = 0; } // 移動の取り消しで、見ていた表が無くなったときも
     seg($('areaTabs'), bookAreas().map(function (a) { return { v: a, t: a }; }), st.area, 'area');
     seg($('deptTabs'), st.book.depts.map(function (d) { return { v: d, t: d, off: firstPlan(st.area, d) ? '' : st.area + 'の商品はありません' }; }), st.dept, 'dept');
     seg($('planTabs'), st.book.plans.filter(function (x) { return x.dept === st.dept && inArea(x, st.area); }).map(function (x) { return { v: x.id, t: x.name, n: itemsIn(x, st.area) + '品' }; }), st.planId, 'plan');
@@ -1025,9 +1025,15 @@
   function storeName(code) { var s = storeOf(code); return s ? s.short : String(code); }
   function moveById(id) { return st.moves.find(function (m) { return m.id === id; }); }
   function moveArea(m) { var s = storeOf(m.from); return s ? s.area : m.area; }
+  /** 移動の片方の店が、どの表のどの商品に出るか → { plan, area, jan }。持ち込みは、エリアが違うと別の商品群のことがある（S.landOf・0.6.7） */
+  function sideOf(m, side) { var l = side === 'in' ? st.moveLand.get(m.id) : null, s = side === 'in' ? storeOf(m.to) : null; return l || { plan: m.plan, area: s ? s.area : moveArea(m), jan: m.jan }; }
+  function touches(m, planId, area) { return ['out', 'in'].some(function (side) { var x = sideOf(m, side); return x.plan === planId && x.area === area; }); }
+  function crosses(m) { return sideOf(m, 'in').area !== moveArea(m); }
+  /** 移動の店の名前（エリアをまたぐときは、エリアも添える） */
+  function moveStore(m, side) { return storeName(side === 'out' ? m.from : m.to) + (crosses(m) ? '（' + sideOf(m, side).area + '）' : ''); }
   /** 元の計画の本に、いま使う移動を当てる */
   function applyMoves() {
-    var r = S.applyMoves(st.book0, st.moves); st.book = r.book; st.moveOver = r.over;
+    var r = S.applyMoves(st.book0, st.moves); st.book = r.book; st.moveOver = r.over; st.moveLand = r.lands; mv.views = new Map();
     st.moveBad = new Map(r.bad.map(function (x) { return [x.move.id, x.why]; }));
   }
   /** 移動が変わった → 当て直して描き直す。表は同じシート・同じ所のまま（店が増えてシートの番号がずれても名前で合わせる） */
@@ -1043,11 +1049,22 @@
     if (!st.soldMap) { st.soldMap = new Map(); st.view.cats.forEach(function (c) { c.children.forEach(function (n) { n.children.forEach(function (x) { st.soldMap.set(n.item.jan + '|' + x.code, x.q.reduce(function (a, b) { return a + b; }, 0)); }); }); }); }
     var pl = S.planOf(it, code); return { plan: pl, left: pl - (st.soldMap.get(it.jan + '|' + code) || 0) };
   }
-  function shownMoves() { return st.moves.filter(function (m) { return mv.all || (m.plan === st.planId && moveArea(m) === st.area); }); }
+  /** 持ち込む店の いまの計画と残り。よそのエリアの店は、着く表の数（計画の無い店の残りは出さない） */
+  function stockTo(it, code) {
+    var s = storeOf(code); if (!s || s.area === st.area) return stockOf(it, code);
+    var l = S.landOf(st.book0, { plan: st.planId, jan: it.jan, from: mv.from || anyStoreHere(), to: code, date: $('mvDate').value }), p = st.book.plans.find(function (x) { return x.id === l.plan.id; }), x = p.items.find(function (y) { return y.jan === l.item.jan; }), ap = S.planOf(x, code) ? 0 : S.areaPlanOf(x, s.area);
+    var out = { plan: ap || S.planOf(x, code), left: null, ap: !!ap, at: s.area + 'の「' + p.dept + ' ' + p.name + '」の表に入ります' };
+    if (ap || !(out.plan > 0)) return out;
+    var k = p.id + '|' + x.jan + '|' + s.area, v = mv.views.get(k); if (!v) { v = S.buildView(st.book, Object.assign({}, p, { items: [x] }), st.ledger, { area: s.area }); mv.views.set(k, v); }
+    var q = 0; v.cats.forEach(function (c) { c.children.forEach(function (n) { n.children.forEach(function (y) { if (y.code === String(code)) q += y.q.reduce(function (a, b) { return a + b; }, 0); }); }); });
+    out.left = out.plan - q; return out;
+  }
+  function anyStoreHere() { return String(st.book.stores.find(function (s) { return s.area === st.area; }).code); }
+  function shownMoves() { return st.moves.filter(function (m) { return mv.all || touches(m, st.planId, st.area); }); }
 
   function renderMove() {
     var p = plan(); if (!p) return;
-    var items = moveItems(p), here = st.moves.filter(function (m) { return m.plan === p.id && moveArea(m) === st.area; }).length;
+    var items = moveItems(p), here = st.moves.filter(function (m) { return touches(m, p.id, st.area); }).length;
     $('mvOpen').disabled = !items.length; $('mvWhy').hidden = !!items.length;
     $('mvCnt').textContent = here ? here + '件' : ''; $('mvCnt').hidden = !here;
     $('cnt-mv').textContent = st.moves.length; $('mvBad').hidden = !st.moveBad.size; $('mvBad').textContent = '確かめが要る移動 ' + st.moveBad.size + '件';
@@ -1064,18 +1081,21 @@
     renderStores(); renderMoveList();
   }
   function moveItem() { var p = plan(); return mv.item ? p.items.find(function (x) { return x.jan === mv.item; }) : null; }
-  /** 2つの店の選び口（店の並びは正の表の順）。計画の無い店からは持ち出せない */
+  /** 2つの店の選び口（店の並びは正の表の順）。計画の無い店からは持ち出せない。持ち込む店は、ほかのエリアの店も選べる（PO 2026-12-23・いま見ているエリアが先） */
   function renderStores() {
     var it = moveItem(), day = $('mvDate').value;
-    var list = st.book.stores.filter(function (s) { return s.area === st.area && !(s.closed && s.closed <= day); }).sort(function (a, b) { return a.order - b.order; });
-    var opt = function (cur, off) { return '<option value="">店を選ぶ</option>' + list.map(function (s) {
-      var c = String(s.code), k = it ? stockOf(it, c) : null;
+    var every = st.book.stores.filter(function (s) { return !(s.closed && s.closed <= day); }).sort(function (a, b) { return a.order - b.order; }), list = every.filter(function (s) { return s.area === st.area; });
+    var opt = function (cur, off) { return '<option value="">店を選ぶ</option>' + opts(list, cur, off); };
+    var opts = function (l, cur, off) { return l.map(function (s) {
+      var c = String(s.code), k = it && s.area === st.area ? stockOf(it, c) : null;
       return '<option value="' + esc(c) + '"' + (c === cur ? ' selected' : '') + (off(c, k) ? ' disabled' : '') + '>' + esc(s.short + (k ? k.plan ? '（計画 ' + int(k.plan) + '・残り ' + int(k.left) + '）' : '（計画なし）' : '')) + '</option>';
     }).join(''); };
+    var others = every.map(function (s) { return s.area; }).filter(function (a, i, l) { return a !== st.area && l.indexOf(a) === i; });
     if (it && mv.from && !(stockOf(it, mv.from).plan > 0)) mv.from = '';
     if (mv.to && mv.to === mv.from) mv.to = '';
-    [mv.from, mv.to].forEach(function (c, i) { if (c && !list.some(function (s) { return String(s.code) === c; })) mv[i ? 'to' : 'from'] = ''; });
-    $('mvFrom').innerHTML = opt(mv.from, function (c, k) { return !!k && !(k.plan > 0); }); $('mvTo').innerHTML = opt(mv.to, function (c) { return c === mv.from; });
+    [mv.from, mv.to].forEach(function (c, i) { if (c && !(i ? every : list).some(function (s) { return String(s.code) === c; })) mv[i ? 'to' : 'from'] = ''; });
+    $('mvFrom').innerHTML = opt(mv.from, function (c, k) { return !!k && !(k.plan > 0); }); var same = function (c) { return c === mv.from; };
+    $('mvTo').innerHTML = '<option value="">店を選ぶ</option><optgroup label="' + esc(st.area) + '">' + opts(list, mv.to, same) + '</optgroup>' + others.map(function (a) { return '<optgroup label="' + esc(a) + '">' + opts(every.filter(function (s) { return s.area === a; }), mv.to, same) + '</optgroup>'; }).join('');
     $('mvFrom').disabled = $('mvTo').disabled = !it;
     preview();
   }
@@ -1083,9 +1103,9 @@
   function preview() {
     var it = moveItem(), q = moveQty(); var ready = !!(it && mv.from && mv.to && q > 0);
     [['mvFromN', mv.from, -1], ['mvToN', mv.to, 1]].forEach(function (x) {
-      var k = it && x[1] ? stockOf(it, x[1]) : null; var n = q > 0 ? q * x[2] : 0;
+      var k = it && x[1] ? (x[2] > 0 ? stockTo : stockOf)(it, x[1]) : null; var n = q > 0 ? q * x[2] : 0;
       var ba = function (a) { return int(a) + (n ? ' → <b>' + int(a + n) + '</b>' : ''); };
-      $(x[0]).innerHTML = k ? '計画 ' + ba(k.plan) + '<span class="sep">残り ' + ba(k.left) + '</span>' : '&nbsp;';
+      $(x[0]).innerHTML = k ? (k.ap ? 'エリアの計画 ' : '計画 ') + ba(k.plan) + (k.left === null ? '' : '<span class="sep">残り ' + ba(k.left) + '</span>') + (k.at ? '<span class="at">' + esc(k.at) + '</span>' : '') : '&nbsp;';
     });
     $('mvCase').textContent = it && it.irisu > 1 ? '（1ケース ' + it.irisu + '個）' : '';
     $('mvBox').classList.toggle('ready', ready);
@@ -1096,7 +1116,7 @@
   }
   function moveQty() { var v = $('mvQty').value.trim(); return /^\d{1,5}$/.test(v) ? Number(v) : 0; }
   function moveSay(html, ng) { $('mvMsg').innerHTML = html; $('mvMsg').classList.toggle('ng', !!ng); }
-  function moveText(m) { var p = st.book.plans.find(function (x) { return x.id === m.plan; }); var it = p && p.items.find(function (x) { return x.jan === m.jan; }); return (it ? it.name : m.name) + '　' + storeName(m.from) + ' → ' + storeName(m.to) + '　' + int(m.qty) + '個（' + md(m.date) + '）'; }
+  function moveText(m) { var p = st.book.plans.find(function (x) { return x.id === m.plan; }); var it = p && p.items.find(function (x) { return x.jan === m.jan; }); return (it ? it.name : m.name) + '　' + moveStore(m, 'out') + ' → ' + moveStore(m, 'in') + '　' + int(m.qty) + '個（' + md(m.date) + '）'; }
   async function addMove() {
     if (mv.busy) return;
     var p = plan(), it = moveItem(), q = moveQty(), d = $('mvDate').value; var miss = null;
@@ -1132,8 +1152,8 @@
     if (!list.length) { $('tMoves').innerHTML = ''; return; }
     $('tMoves').innerHTML = '<thead><tr><th>移動日</th>' + (mv.all ? '<th>商品群</th><th>エリア</th>' : '') + '<th>商品</th><th>持ち出し → 持ち込み</th><th class="num">数</th><th>入れた日時</th><th></th></tr></thead><tbody>' + list.map(function (m) {
       var p = st.book.plans.find(function (x) { return x.id === m.plan; }); var it = p && p.items.find(function (x) { return x.jan === m.jan; }); var why = st.moveBad.get(m.id);
-      return '<tr><td>' + md(m.date) + '</td>' + (mv.all ? '<td>' + esc(p ? p.dept + ' ' + p.name : m.plan) + '</td><td>' + esc(moveArea(m)) + '</td>' : '') + '<td>' + esc(it ? it.name : m.name) + (why ? '<span class="tag ng">数に入っていません: ' + esc(why) + '</span>' : '') + '</td>' +
-        '<td><span class="mvk out">' + esc(storeName(m.from)) + '</span> → <span class="mvk in">' + esc(storeName(m.to)) + '</span></td><td class="num">' + int(m.qty) + '</td><td>' + esc(String(m.at || '').slice(5, 16).replace(/-/g, '/')) + (m.by ? '<span class="old">' + esc(m.mine ? '自分' : m.by) + '</span>' : '') + '</td>' +
+      return '<tr><td>' + md(m.date) + '</td>' + (mv.all ? '<td>' + esc(p ? p.dept + ' ' + p.name : m.plan) + '</td><td>' + esc(moveArea(m) + (crosses(m) ? ' → ' + sideOf(m, 'in').area : '')) + '</td>' : '') + '<td>' + esc(it ? it.name : m.name) + (why ? '<span class="tag ng">数に入っていません: ' + esc(why) + '</span>' : '') + '</td>' +
+        '<td><span class="mvk out">' + esc(moveStore(m, 'out')) + '</span> → <span class="mvk in">' + esc(moveStore(m, 'in')) + '</span></td><td class="num">' + int(m.qty) + '</td><td>' + esc(String(m.at || '').slice(5, 16).replace(/-/g, '/')) + (m.by ? '<span class="old">' + esc(m.mine ? '自分' : m.by) + '</span>' : '') + '</td>' +
         '<td class="act">' + (why ? '' : '<button type="button" class="btn sm" data-mvsee="' + esc(m.id) + '">表で見る</button> ') + (m.mine || isPO() ? '<button type="button" class="btn sm del" data-mvdel="' + esc(m.id) + '">取り消す</button>' : '') + '</td></tr>';
     }).join('') + '</tbody>';
   }
@@ -1141,12 +1161,13 @@
 
   // ----- 表の中の矢印 -----
   /** 移動の升（その商品×移動日・表に無い日なら日の列の初め） */
-  function placeOf(b, m, side) { var code = side === 'out' ? m.from : m.to, at = b.res.at; return at.find(code, m.jan, m.date) || (b.res.days.length ? at.find(code, m.jan, b.res.days[0]) : null); }
+  function placeOf(b, m, side) { var code = side === 'out' ? m.from : m.to, at = b.res.at, jan = sideOf(m, side).jan; return at.find(code, jan, m.date) || (b.res.days.length ? at.find(code, jan, b.res.days[0]) : null); }
   function marksOf(b) {
     if (b.marks) return b.marks; b.marks = new Map(); var by = new Map();
     st.moves.forEach(function (m) {
-      if (m.plan !== b.plan || moveArea(m) !== b.area || st.moveBad.has(m.id)) return;
+      if (st.moveBad.has(m.id)) return;
       ['out', 'in'].forEach(function (side) {
+        var o = sideOf(m, side); if (o.plan !== b.plan || o.area !== b.area) return; // エリアをまたぐ移動は、片方ずつ別の表に出る
         var at = placeOf(b, m, side); if (!at) return; var k = [at.sheet, at.r, at.c, side].join('|'); var x = by.get(k);
         if (!x) { x = { r: at.r, c: at.c, side: side, ids: [] }; by.set(k, x); if (!b.marks.has(at.sheet)) b.marks.set(at.sheet, []); b.marks.get(at.sheet).push(x); }
         x.ids.push(m.id);
@@ -1165,7 +1186,7 @@
   }
   var ARROW = 'M6 .8 11.2 7H8v8.2H4V7H.8z';
   function arrowOf() { var s = document.createElementNS(SVGNS, 'svg'), p = document.createElementNS(SVGNS, 'path'); s.setAttribute('viewBox', '0 0 12 16'); s.setAttribute('class', 'mva'); s.setAttribute('aria-hidden', 'true'); p.setAttribute('d', ARROW); s.appendChild(p); return s; }
-  function markText(m, side) { return SIDE[side] + ' ' + storeName(side === 'out' ? m.to : m.from) + (side === 'out' ? 'へ ' : 'から ') + int(m.qty) + '個（' + md(m.date) + '）'; }
+  function markText(m, side) { return SIDE[side] + ' ' + moveStore(m, side === 'out' ? 'in' : 'out') + (side === 'out' ? 'へ ' : 'から ') + int(m.qty) + '個（' + md(m.date) + '）'; }
   /** 作った所（シート全体か、1つの塊）に矢印を置く。### の確かめ（fitNums）のあと */
   /** 表の中の、届いていない所（画面だけ・保存する Excel には出さない）→ Map(行 → [{ c, key, kind, n }])。
    *  kind: name＝商品名の下の「未 20日」・day＝その日の数の升（ななめの線）・day0＝日の見出しの升（線と角の三角）・head＝店の名前の升（「！」） */
@@ -1205,7 +1226,7 @@
   function showTip(bt, pin) {
     clearTimeout(mv.tipTimer); if (mv.tip === bt && !pin) return; mv.tip = bt; mv.pin = !!pin; mv.pos = scrollPos();
     var side = bt.getAttribute('data-side'), other = side === 'out' ? 'in' : 'out', unit = st.form === 'hq' ? '列' : '表'; var tip = $('mvTip');
-    tip.innerHTML = markIds(bt).map(function (m) { return '<div class="r"><span class="mvk ' + side + '">' + SIDE[side] + '</span><span>' + esc(storeName(side === 'out' ? m.to : m.from)) + (side === 'out' ? 'へ ' : 'から ') + '<b>' + int(m.qty) + '個</b>（' + md(m.date) + '）</span><button type="button" class="btn sm" data-mvgo="' + esc(m.id) + '" data-side="' + other + '">' + esc(storeName(side === 'out' ? m.to : m.from)) + 'の' + unit + 'へ →</button></div>'; }).join('');
+    tip.innerHTML = markIds(bt).map(function (m) { return '<div class="r"><span class="mvk ' + side + '">' + SIDE[side] + '</span><span>' + esc(moveStore(m, other)) + (side === 'out' ? 'へ ' : 'から ') + '<b>' + int(m.qty) + '個</b>（' + md(m.date) + '）</span><button type="button" class="btn sm" data-mvgo="' + esc(m.id) + '" data-side="' + other + '">' + esc(storeName(side === 'out' ? m.to : m.from)) + 'の' + unit + 'へ →</button></div>'; }).join('');
     tip.hidden = false; var r = bt.getBoundingClientRect(), vw = document.documentElement.clientWidth; var up = r.bottom + 8 + tip.offsetHeight > window.innerHeight;
     tip.style.left = Math.max(8, Math.min(r.left + r.width / 2 - tip.offsetWidth / 2, vw - tip.offsetWidth - 8)) + 'px'; tip.style.top = (up ? r.top - 8 - tip.offsetHeight : r.bottom + 8) + 'px';
   }
@@ -1224,8 +1245,8 @@
   }
   /** 移動の片方の店の升へ案内する（履歴に1つ積む＝「ひとつ前に戻る」で元の升へ） */
   async function goMove(m, side, from) {
-    var p = m && st.book.plans.find(function (x) { return x.id === m.plan; }); if (!p) return;
-    var area = moveArea(m), a = from && from.isConnected ? from.getBoundingClientRect() : null, anim = !!(a && from.classList.contains('mvm')) && !still(), turn = ++mv.go; hideTip();
+    var o = m && sideOf(m, side), p = o && st.book.plans.find(function (x) { return x.id === o.plan; }); if (!p) return;
+    var area = o.area, a = from && from.isConnected ? from.getBoundingClientRect() : null, anim = !!(a && from.classList.contains('mvm')) && !still(), turn = ++mv.go; hideTip();
     if (from && from.hasAttribute('data-mvgo') && mv.from0) { a = mv.from0; anim = !still(); }
     st.hist.push(snapshot()); if (st.hist.length > 50) st.hist.shift(); $('back').disabled = false; st.want = null;
     if (st.planId !== p.id || st.area !== area) { st.dept = p.dept; st.planId = p.id; st.area = area; st.start = ''; st.sheet = 0; renderAll(); }
@@ -1267,7 +1288,7 @@
     $('mvAdd').onclick = addMove; $('mvAll').onclick = function () { mv.all = !mv.all; renderMoveList(); };
     $('mvBox').addEventListener('click', function (e) {
       var s = e.target.closest('[data-mvsee]'), d = e.target.closest('[data-mvdel]');
-      if (s) goMove(moveById(s.getAttribute('data-mvsee')), 'out', s); else if (d) cancelMove(d.getAttribute('data-mvdel'), d); else if (e.target.closest('#mvUndo') && !mv.busy) sendMove(mv.undo, '元に戻しました');
+      if (s) { var m = moveById(s.getAttribute('data-mvsee')), i = m && sideOf(m, 'in'); goMove(m, m && crosses(m) && i.plan === st.planId && i.area === st.area ? 'in' : 'out', s); } else if (d) cancelMove(d.getAttribute('data-mvdel'), d); else if (e.target.closest('#mvUndo') && !mv.busy) sendMove(mv.undo, '元に戻しました');
     });
     wireAlerts();
     var w = $('xlWrap'), tip = $('mvTip');

@@ -12,9 +12,9 @@
 <link rel="manifest" href="home/manifest.webmanifest?v=483aa9ed">
 <meta name="apple-mobile-web-app-title" content="消化率表">
 <!-- /home-icon -->
-<link rel="stylesheet" href="mitsubachi.css?v=0.6.6">
-<link rel="stylesheet" href="popwin.css?v=0.6.6">
-<link rel="stylesheet" href="styles.css?v=0.6.6">
+<link rel="stylesheet" href="mitsubachi.css?v=0.6.7">
+<link rel="stylesheet" href="popwin.css?v=0.6.7">
+<link rel="stylesheet" href="styles.css?v=0.6.7">
 </head>
 <body>
 <header class="top" role="banner">
@@ -99,7 +99,7 @@
       <div class="tbl fit"><table class="t pick" id="tPick"></table></div>
       <div class="pickfoot"><button type="button" class="btn main" id="outPicked" disabled>選んだ本を出力</button><button type="button" class="btn" id="pickClose">閉じる</button></div>
     </div>
-    <div class="mvline"><button type="button" class="btn mvopen" id="mvOpen" aria-expanded="false" aria-controls="mvBox"><span aria-hidden="true">⇄</span> 店舗間移動<span class="n" id="mvCnt" hidden></span></button><span class="small">店から店へ動かした数を入れると、2つの店の計画（送り込みの数）が変わります</span><span class="small" id="mvWhy" hidden>この商品群はエリアの合計だけの計画なので、使えません</span><button type="button" class="btn sm del" id="mvBad" hidden></button></div>
+    <div class="mvline"><button type="button" class="btn mvopen" id="mvOpen" aria-expanded="false" aria-controls="mvBox"><span aria-hidden="true">⇄</span> 店舗間移動<span class="n" id="mvCnt" hidden></span></button><span class="small">店から店へ動かした数を入れると、2つの店の計画（送り込みの数）が変わります。ほかのエリアの店へも動かせます</span><span class="small" id="mvWhy" hidden>この商品群はエリアの合計だけの計画なので、使えません</span><button type="button" class="btn sm del" id="mvBad" hidden></button></div>
     <div class="mvbox" id="mvBox" role="group" aria-label="店舗間移動を入れる" hidden>
       <div class="mvform">
         <label class="mvf it"><span class="tl">商品</span><select id="mvItem"></select></label>
@@ -175,22 +175,22 @@
   </div>
 </div>
 
-<script src="vendor/zip.js?v=0.6.6"></script>
-<script src="vendor/xlsx.js?v=0.6.6"></script>
-<script src="vendor/formula.js?v=0.6.6"></script>
-<script src="vendor/book.js?v=0.6.6"></script>
-<script src="vendor/view.js?v=0.6.6"></script>
-<script src="engine/sellthrough.js?v=0.6.6"></script>
-<script src="engine/xl_calc.js?v=0.6.6"></script>
-<script src="engine/xl_pack.js?v=0.6.6"></script>
-<script src="engine/form_sample.js?v=0.6.6"></script>
-<script src="engine/form_shan.js?v=0.6.6"></script>
-<script src="engine/shan_tpl.js?v=0.6.6"></script>
-<script src="config.js?v=0.6.6"></script>
-<script src="mitsubachi.js?v=0.6.6"></script>
-<script src="popwin.js?v=0.6.6"></script>
-<script src="app.js?v=0.6.6"></script>
-<script src="search-norm.js?v=0.6.6" defer></script>
-<script src="search-words.js?v=0.6.6" defer></script>
+<script src="vendor/zip.js?v=0.6.7"></script>
+<script src="vendor/xlsx.js?v=0.6.7"></script>
+<script src="vendor/formula.js?v=0.6.7"></script>
+<script src="vendor/book.js?v=0.6.7"></script>
+<script src="vendor/view.js?v=0.6.7"></script>
+<script src="engine/sellthrough.js?v=0.6.7"></script>
+<script src="engine/xl_calc.js?v=0.6.7"></script>
+<script src="engine/xl_pack.js?v=0.6.7"></script>
+<script src="engine/form_sample.js?v=0.6.7"></script>
+<script src="engine/form_shan.js?v=0.6.7"></script>
+<script src="engine/shan_tpl.js?v=0.6.7"></script>
+<script src="config.js?v=0.6.7"></script>
+<script src="mitsubachi.js?v=0.6.7"></script>
+<script src="popwin.js?v=0.6.7"></script>
+<script src="app.js?v=0.6.7"></script>
+<script src="search-norm.js?v=0.6.7" defer></script>
+<script src="search-words.js?v=0.6.7" defer></script>
 </body>
 </html>
