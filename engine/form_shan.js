@@ -379,13 +379,13 @@
         set(r, 0, label, cellOf(from || act, 8));
         [a, z].forEach(function (x, i) { x = x || {}; [['q', NUM], ['left', NUM], ['price', YEN], ['off', OFF]].forEach(function (f, k) { set(r, 1 + 4 * i + k, x[f[0]], cellOf(from || act, COL.tot), f[1]); }); });
       };
-      for (var k0 = 0; k0 < NYW; k0++) set(b.code, k0, k0 ? null : '年明けの残数の消化（1/1〜1/7・' + opts.area + 'の計）', cellOf(b.code, COL.st0));
+      for (var k0 = 0; k0 < NYW; k0++) set(b.code, k0, k0 ? null : '年明けの残数の消化（1/1〜1/7・' + opts.area + 'の計）' + (ny.started ? '' : '　今年の分は、12/31 の実績を入れると出ます'), cellOf(b.code, COL.st0));
       merges.push(A(NYC, b.code) + ':' + A(NYC + NYW - 1, b.code));
       ['日', '売れた数', '残り', '単価', '値下げ率', '前年 売れた数', '前年 残り', '前年 単価', '前年 値下げ率'].forEach(function (t, k) { set(b.head, k, t, cellOf(b.head, COL.tot)); });
       var r = b.d0; line(r++, '年越しの残数', { left: n.now.left0, price: item ? n.base : null }, { left: n.ly.left0, price: item ? n.lyBase : null });
       ny.days.forEach(function (d, i) { line(r++, S.md(d), NY.cut(n.now, i), NY.cut(n.ly, i)); });
       line(r++, '計', ny.asOf ? NY.cut(n.now, 0, NY.DAYS) : null, NY.cut(n.ly, 0, NY.DAYS), b.total);
-      n.mark.forEach(function (x, k) { var m = ny.marks[k]; line(r, S.md(m.day) + (m.real ? 'の残り' : ' 予測'), { left: x }, null); set(r, 3, NY.gone(n.now.left0, x), cellOf(act, COL.tot), '0"%消化"'); r++; });
+      n.mark.forEach(function (x, k) { var m = ny.marks[k], z = NY.cut(n.ly, 0, NY.MARKS[k]).left; line(r, S.md(m.day) + (m.real ? 'の残り' : ' 予測'), { left: x }, { left: z }); [[3, n.now.left0, x], [7, n.ly.left0, z]].forEach(function (y) { set(r, y[0], NY.gone(y[1], y[2]), cellOf(act, COL.tot), '0"%消化"'); }); r++; });
     }
     if (ny) { blocks.forEach(function (b) { newYearTable(b, ny.item(b.jan), true); }); sums.forEach(function (b) { newYearTable(b, b.cat === null ? ny.total() : ny.cat(b.cat)); }); }
 

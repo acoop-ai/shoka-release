@@ -446,16 +446,16 @@
   function emptyNode(label, n) { return { label: label, plan: 0, lyPlan: 0, neg: 0, left: 0, q: new Array(n).fill(0), lyq: new Array(n).fill(0), lyS: 0, lySHas: false, children: [] }; }
   /** 店1つ×商品1つの数え方（画面と2つの形の Excel で、数えるのはここだけ・0.6.8）。cols＝列ごとの日・asOf＝今年の実績がある最後の日。
    *  今年も前年も、数え始めの日（cellFrom＝その店のその商品の最初の納品日・PO 2026-12-23）から。まとめの列の途中までしか今年の実績が無いときは、前年もその日まで（PO 12/22）。先の列は前年の全部の日。
-   *  → { q・a 列ごとの売れた数と金額（届いた日が無い列は null）, sold 売れた日があるか, miss 届いていない日, ly 列ごとの前年の数（行の無い列は null）, lyAny 前年の行が1日でもあるか, lyS 前年同日＝asOf までの前年の数（行が無ければ null・PO 12/17） } */
+   *  → { q・a 列ごとの売れた数と金額（届いた日が無い列は null）, sold 売れた日があるか, miss 届いていない日, ly 列ごとの前年の数（行の無い列は null）, lyAny 前年の行が1日でもあるか, lyS 前年同日＝asOf までの前年の数（行が無ければ null・PO 12/17）, lyAll 前年の、売り終わりまでの全部の数（今年がどこまで入っていても同じ） } */
   function countCell(ledger, it, code, area, cols, asOf, begin) {
     var none = function () { return new Array(cols.length).fill(null); }, first = cellFrom(ledger, it, code, area, begin);
-    var c = { q: none(), a: none(), sold: false, miss: [], ly: none(), lyAny: false, lyS: null };
+    var c = { q: none(), a: none(), sold: false, miss: [], ly: none(), lyAny: false, lyS: null, lyAll: 0 };
     cols.forEach(function (ds, i) {
       var ahead = !asOf || ds[0] > asOf;
       ds.forEach(function (d) {
         var on = !first || d >= first, past = !!asOf && d <= asOf;
         if (on && past) { var got = ledger.get(d, it.jan, code, area); if (!got) c.miss.push(d); else { c.q[i] += got[0]; c.a[i] += got[1]; if (got[0]) c.sold = true; } }
-        var ly = ledger.get(lastYear(d), it.jan, code, area); if (!ly) return; c.lyAny = true; if (!on) return;
+        var ly = ledger.get(lastYear(d), it.jan, code, area); if (!ly) return; c.lyAny = true; if (!on) return; c.lyAll += ly[0];
         if (past || ahead) c.ly[i] += ly[0];
         if (past) c.lyS += ly[0];
       });
