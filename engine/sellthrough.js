@@ -164,7 +164,7 @@
   function ownJans(rec) { var s = new Set(rec.asked || []); rec.facts.forEach(function (f) { s.add(f[0]); }); return Array.from(s); }
   // ---------- 覚える実績と、数える実績（0.6.5・PO 2026-12-23「前に入れた実績も自動で数えるように」） ----------
   // 窓口には、計画に無い商品も覚えておく。数えるのは、いまの計画の商品だけ（planView）。だから、後から計画に足した商品も、入れ直さずに数えられる。
-  var KEEP_EXTRA = 300, KEEP_CHARS = 350000; // 計画に無い商品がこれより多い・1日分がこれより大きい（窓口の上限 360,000 字の内側）帳票は、計画の商品だけを覚える
+  var KEEP_EXTRA = 300; // 計画に無い商品がこれより多い帳票は、計画の商品だけを覚える（1本の行は、計画の全商品と合わせても窓口の上限 6万行の内側）
   /** 計画の本の商品の JAN（旧JAN も） */
   function planJansOf(book) {
     var s = new Set(); eachItem(book, function (it) { s.add(it.jan); (Array.isArray(it.olds) ? it.olds : []).forEach(function (o) { s.add(String(o)); }); }); return s;
@@ -190,7 +190,7 @@
     });
     (asked || []).forEach(function (j) { if (!jans.has(j)) extra.add(j); });
     var full = Object.assign({}, rec, { asked: asked, facts: facts });
-    if (extra.size <= KEEP_EXTRA && JSON.stringify(full).length <= KEEP_CHARS) return { rec: full, extra: extra.size, all: true };
+    if (extra.size <= KEEP_EXTRA) return { rec: full, extra: extra.size, all: true };
     var v = planView(Object.assign({}, rec, { asked: asked }), jans); delete v.src;
     return { rec: v, extra: extra.size, all: false };
   }
