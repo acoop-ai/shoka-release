@@ -230,14 +230,12 @@
     if (at && at < from && !(rec.more && at >= KEEP_ALL_FROM)) return true;
     return rec.processed < from && !(first < from);
   }
-  /** この1本が取り出した商品（JAN の一覧）。行が無い商品＝その日は売れていない（0）。 */
+  /** この1本が取り出した商品（JAN の一覧）。行が無い商品＝その日は売れていない（0）。
+   *  own＝見出しか行にある商品・guess＝この1本には無く、同じ見出しのほかの日の帳票から見て、取り出したはずの商品 */
   function coveredJans(rec, extra, since) {
-    var s = new Set(rec.facts.map(function (f) { return f[0]; }));
-    if (!rec.asked) return Array.from(s);
-    rec.asked.forEach(function (j) { s.add(j); });
-    var more = extra.get(askedKey(rec));
-    if (more) more.forEach(function (first, j) { if (!unsure(rec, j, since, first)) s.add(j); });
-    return Array.from(s);
+    var own = new Set(ownJans(rec)), guess = [], more = rec.asked && extra.get(askedKey(rec));
+    if (more) more.forEach(function (first, j) { if (!own.has(j) && !unsure(rec, j, since, first)) guess.push(j); });
+    return { own: Array.from(own), guess: guess };
   }
   Ledger.prototype._index = function () {
     var self = this;
@@ -254,7 +252,10 @@
       var jans = coveredJans(rec, extra, self.since);
       if (!byDay.has(rec.from)) byDay.set(rec.from, new Map());
       var bd = byDay.get(rec.from);
-      jans.forEach(function (j) { var l = bd.get(j); if (!l) bd.set(j, l = []); l.unshift(rec); });
+      // 見出しか行にある1本を先に、はずだけの1本（0 と数える）はその後ろに並べる: 1日分を何本かに分けて取ると、後の1本の「はず」の 0 が、先の1本の数を消していた（もち米 12/24・2026-12-25）
+      var listOf = function (j) { var l = bd.get(j); if (!l) { bd.set(j, l = []); l.own = 0; } return l; };
+      jans.own.forEach(function (j) { var l = listOf(j); l.unshift(rec); l.own++; });
+      jans.guess.forEach(function (j) { var l = listOf(j); l.splice(l.own, 0, rec); });
     });
     this.rowsBy = rowsBy; this.seen = seen; this.last = last; // last＝店 → 1つでも売れた、いちばん新しい日
     this.areaDays = areaDays;
@@ -303,7 +304,7 @@
     return this.areaDays[area] >= 10;
   };
   /** この1本が取り出した JAN の集まり（行が無い商品＝その日は売れていない も入る） */
-  Ledger.prototype.jansOf = function (rec) { return new Set(coveredJans(rec, this.extra, this.since)); };
+  Ledger.prototype.jansOf = function (rec) { var c = coveredJans(rec, this.extra, this.since); return new Set(c.own.concat(c.guess)); };
   /** 商品（計画の本の1行）が、その JAN の集まりに入っているか。旧JAN で入っていても、その商品が入っている */
   function takenBy(it, jans) { return jans.has(it.jan) || (it.olds || []).some(function (o) { return jans.has(o); }); }
   Ledger.prototype.dates = function () { return Array.from(this.byDay.keys()).sort(); };
@@ -323,7 +324,11 @@
     var jans = coveredJans(rec, extraOf(this.recs.concat([rec])), this.since);
     var older = 0, newer = 0;
     var meets = function (o) { return !o.areas || !rec.areas || o.areas.some(function (a) { return rec.areas.indexOf(a) >= 0; }); }; // エリアが重なる（東北だけの実績は北関東の実績を入れ替えない）
-    if (bd) jans.forEach(function (j) { var l = bd.get(j); var o = l ? l.filter(meets)[0] : null; if (!o) return; if (o.processed <= rec.processed) older++; else newer++; });
+    var versus = function (guess) { return function (j) { // いま使っている1本と比べる（はずだけの1本は、見出しか行にある1本に負ける）
+      var l = bd.get(j) || [], i = l.findIndex(meets); if (i < 0) return;
+      var was = i >= l.own; if (guess && !was) return; if ((was && !guess) || l[i].processed <= rec.processed) older++; else newer++;
+    }; };
+    if (bd) { jans.own.forEach(versus(false)); jans.guess.forEach(versus(true)); }
     var day = md(rec.from) + (y === planYear - 1 ? '（前年）' : '');
     if (newer && !older) return { state: '古い', note: day + '：同じ日に処理日時の新しい実績があるので、そちらを使います（' + newer + '品）。' };
     if (older) return { state: '入れ替えた', note: day + '：' + older + '品を処理日時の新しいこの数に入れ替えます' + (newer ? '（' + newer + '品は前の方が新しいのでそのまま）' : '') + '。' };
@@ -564,19 +569,19 @@
       var askMiss = null, noDay = new Set(); var apSold = {}; // エリアの合計だけの計画の店の、売れた数（エリアごと）
       var itemNode = emptyNode(it.name, n); itemNode.item = it;
       var lyRow = ly[it.jan] || {};
-      // 前年同日は Excel の本に載る商品だけ（そのエリアに納める商品）
-      var inBook = !!(areaKey && it.areas && it.areas.indexOf(opts.area) >= 0) || Object.keys(it.deliv || {}).some(function (c) { return codeSet.has(c); });
+      // 数えるのは Excel の本に載る商品だけ（そのエリアに納める商品）＝見出しの消化率と、表の全計が必ず同じ数（0.7.0。前は、ほかのエリアだけの計画の商品がここで売れると、見出しにだけ足していた）
+      var home = {}; (it.areas || []).forEach(function (a) { home[a] = true; }); Object.keys(it.deliv || {}).forEach(function (c) { if (codeSet.has(c)) home[stores.get(c).area] = true; });
       codes.forEach(function (code) {
         if ((it.blank && it.blank[code]) || (notHere.length && notHere.indexOf(stores.get(code).area) >= 0)) return; // 閉店・取扱なし＝空ける
+        var area = stores.get(code).area; if (!home[area]) return;
         var planQ = planOf(it, code);
         var lyPlan = lyRow[code] || 0;
-        var area = stores.get(code).area;
         var ap = !planQ && areaPlanOf(it, area) > 0; // 店の計画が無く、エリアの合計の計画だけがある
         var cell = emptyNode('', n), c = countCell(ledger, it, code, area, cols, asOf, begin); counts.set(it.jan + '|' + code, c);
         if (planQ || ap) c.miss.forEach(function (d) { if (ledger.hasDay(d, area)) (askMiss = askMiss || new Set()).add(d); else { missDays[d] = 1; noDay.add(d); } }); // 届いていない日を言うのは、計画のある所だけ（計画の無い所は、納品の前の日も数えてしまう）
         if (!planQ && !c.sold && !lyPlan && !ap && !(noPlan.has(code) && c.lyS !== null)) return; // 計画も売れた数も無い所は空ける（前年同日も数えない＝Excel と同じ）。計画が1つも無い店だけは、前年に売れた商品も数える（進みを前年比で見るため）
         cell.plan = planQ; cell.lyPlan = lyPlan; cell.q = c.q.map(Number); // 届いた日が無い列は 0
-        if (inBook && c.lyS !== null) { cell.lyS = c.lyS; cell.lySHas = true; }
+        if (c.lyS !== null) { cell.lyS = c.lyS; cell.lySHas = true; }
         // 残数（納品数 − 売れた数）がマイナス＝送り込みより前に仕入れを起こしていた、と判定（PO 2026-12-14・見本の残数と同じ）
         var cq = cum(cell.q, n - 1); // asOf より後の列は 0
         if (ap) apSold[area] = (apSold[area] || 0) + cq;
