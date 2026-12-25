@@ -308,17 +308,23 @@
   /** 商品（計画の本の1行）が、その JAN の集まりに入っているか。旧JAN で入っていても、その商品が入っている */
   function takenBy(it, jans) { return jans.has(it.jan) || (it.olds || []).some(function (o) { return jans.has(o); }); }
   Ledger.prototype.dates = function () { return Array.from(this.byDay.keys()).sort(); };
+  /** 計画の年の分か前年の分か（0＝今年・1＝前年・null＝使わない）。年明けの 1/1〜1/7 は、前の年末の続き（PO 2026-12-25） */
+  function yearsAgo(date, planYear) {
+    var y = Number(date.slice(0, 4)), d = date.slice(5);
+    if (d < '07-01') { if (d > '01-07') return null; y--; }
+    return planYear === y ? 0 : planYear === y + 1 ? 1 : null;
+  }
   /** 入れる前に、この1本がどう扱われるかを決める（画面の行に出す字）。 */
   Ledger.prototype.classify = function (rec, planYear) {
+    var ago = planYear ? yearsAgo(rec.from, planYear) : 0;
     if (rec.from !== rec.to) return { state: '使わない', note: md(rec.from) + '〜' + md(rec.to) + ' の合計（2日以上）は日ごとに分けられません。1日ずつ取ってください。' };
-    var y = Number(rec.from.slice(0, 4));
-    if (planYear && y !== planYear && y !== planYear - 1) return { state: '使わない', note: y + '年の実績です（' + planYear + '年と前年だけ使います）。' };
+    if (ago === null) return { state: '使わない', note: rec.from.slice(0, 4) + '年' + md(rec.from) + ' の実績です（' + planYear + '年と前年の年末、その年明けの 1/1〜1/7 だけ使います）。' };
     var sames = this.recs.filter(function (x) { return x.hash === rec.hash; });
     if (sames.length) { // 同じファイル: 前に入れたときより数える商品が増えた（計画の本に旧JAN を足した など）なら、増えた商品の分を足す
       var had = new Set(); sames.forEach(function (x) { ownJans(x).forEach(function (j) { had.add(j); }); });
       var more = ownJans(rec).filter(function (j) { return !had.has(j); });
       if (!more.length) return { state: '同じ', note: '同じ中身がもう入っています（' + sames[0].name + '）。' };
-      return { state: '入れ替えた', note: md(rec.from) + (y === planYear - 1 ? '（前年）' : '') + '：前に入れたときは数えなかった ' + more.length + '品を足します。' };
+      return { state: '入れ替えた', note: md(rec.from) + (ago ? '（前年）' : '') + '：前に入れたときは数えなかった ' + more.length + '品を足します。' };
     }
     var bd = this.byDay.get(rec.from);
     var jans = coveredJans(rec, extraOf(this.recs.concat([rec])), this.since);
@@ -329,10 +335,10 @@
       var was = i >= l.own; if (guess && !was) return; if ((was && !guess) || l[i].processed <= rec.processed) older++; else newer++;
     }; };
     if (bd) { jans.own.forEach(versus(false)); jans.guess.forEach(versus(true)); }
-    var day = md(rec.from) + (y === planYear - 1 ? '（前年）' : '');
+    var day = md(rec.from) + (ago ? '（前年）' : '');
     if (newer && !older) return { state: '古い', note: day + '：同じ日に処理日時の新しい実績があるので、そちらを使います（' + newer + '品）。' };
     if (older) return { state: '入れ替えた', note: day + '：' + older + '品を処理日時の新しいこの数に入れ替えます' + (newer ? '（' + newer + '品は前の方が新しいのでそのまま）' : '') + '。' };
-    return { state: '入れた', note: day + '：' + jans.length + '品・' + new Set(rec.facts.map(function (f) { return f[1]; })).size + '店' };
+    return { state: '入れた', note: day + '：' + (jans.own.length + jans.guess.length) + '品・' + new Set(rec.facts.map(function (f) { return f[1]; })).size + '店' };
   };
 
   // ---------- 店舗間移動（PO 2026-12-22） ----------
@@ -626,7 +632,7 @@
   /** 列 i までの累計 */
   function cum(arr, i) { var s = 0; for (var k = 0; k <= i; k++) s += arr[k]; return s; }
 
-  var api = { readActual: readActual, Ledger: Ledger, coversArea: coversArea, fillAreas: fillAreas, planJansOf: planJansOf, planView: planView, keepRec: keepRec, notKept: notKept, storesOf: storesOf, oldsOf: oldsOf, bookLabel: bookLabel, StoreIndex: StoreIndex, buildView: buildView, defaultStart: defaultStart, cum: cum, countCell: countCell, priceOf: priceOf, areaPlanOf: areaPlanOf, takenBy: takenBy,
+  var api = { readActual: readActual, Ledger: Ledger, coversArea: coversArea, fillAreas: fillAreas, planJansOf: planJansOf, planView: planView, keepRec: keepRec, notKept: notKept, storesOf: storesOf, oldsOf: oldsOf, bookLabel: bookLabel, StoreIndex: StoreIndex, yearsAgo: yearsAgo, buildView: buildView, defaultStart: defaultStart, cum: cum, countCell: countCell, priceOf: priceOf, areaPlanOf: areaPlanOf, takenBy: takenBy,
     applyMoves: applyMoves, landOf: landOf, moveTrouble: moveTrouble, movable: movable, planOf: planOf, planBefore: planBefore, countFrom: countFrom, unpackRec: unpackRec,
     fail: fail, md: md, addDays: addDays, lastYear: lastYear, daysBetween: daysBetween };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Shoka = api;
