@@ -65,9 +65,9 @@
           var take = function (sd, i, x, base) { if (!x) return; sd.q[i] = x[0]; sd.a[i] = x[1]; if (base && x[0] > 0) { sd.w[i] = x[1]; sd.b[i] = x[0] * base; } };
           days.forEach(function (d, i) { take(nd.now, i, now[i] ? ledger.get(d, it.jan, s.code, area) : null, price); take(nd.ly, i, ly[i] ? ledger.get(S.lastYear(d), it.jan, s.code, area) : null, lyPrice); });
           var on = cell.plan > 0 || cell.ap || sold > 0 || sum(nd.now.q) > 0; // 計画も売れた数も無い店は空ける（表と同じ）
-          if (!on) nd.now = side(); if (!on && !noPlan.has(s.code)) return;
-          if (cell.plan !== null && started) runMarks(nd, runLeft(nd.now, Math.max(0, cell.plan - sold), nd.now.q, nNow), nd.ly.q);
-          if (cell.lyPlan !== null && whole) runLeft(nd.ly, Math.max(0, cell.lyPlan - (sum(cell.lyDay || []) || 0)), nd.ly.q, DAYS);
+          if (!on) nd.now = side(); if (!on && cell.lyPlan === null && !noPlan.has(s.code)) return; // 前年だけ計画のあった店は、前年の分を出す（表の「前年同日」と同じ）
+          if (on && cell.plan !== null && started) runMarks(nd, runLeft(nd.now, Math.max(0, cell.plan - sold), nd.now.q, nNow), nd.ly.q);
+          if (cell.lyPlan !== null && whole) runLeft(nd.ly, Math.max(0, cell.lyPlan - cell.lyAll), nd.ly.q, DAYS);
           if (cell.ap) { ap.n++; ap.sold += sold; for (var i = 0; i < DAYS; i++) { ap.q[i] = plus(ap.q[i], nd.now.q[i]); ap.ly[i] = plus(ap.ly[i], nd.ly.q[i]); } }
           per.set('i|' + it.jan + '|' + s.code, nd); add(all, nd); add(at('c|' + cat.name + '|' + s.code), nd); add(at('t||' + s.code), nd);
         });
@@ -80,7 +80,7 @@
     });
     var pick = function (k) { return per.get(k) || node(); };
     return {
-      days: days, asOf: asOf, started: started, from: g.asOf, lyReady: ly.slice(1).every(Boolean), marks: MARKS.map(function (m) { return { day: days[m - 1], real: m <= nNow }; }),
+      days: days, asOf: asOf, started: started, from: g.asOf, lyReady: ly.slice(1).every(Boolean), lyAny: ly.some(Boolean), marks: MARKS.map(function (m) { return { day: days[m - 1], real: m <= nNow }; }),
       item: function (jan, code) { return pick('i|' + jan + '|' + (code || '')); },
       cat: function (name, code) { return pick('c|' + name + '|' + (code || '')); },
       total: function (code) { return pick('t||' + (code || '')); }
