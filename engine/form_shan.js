@@ -8,6 +8,7 @@
 //   区分（計画の本の categories）が2つ以上ある本は、区分の終わりごとに「〇〇計」の塊（バイヤーの年末商材進捗リストの「鏡餅計」「切餅計」と同じ）。区分が1つの本は全計だけ。
 //   前年の計画が無い商品群: 消化率の下に「前年同日」（前年の同じ月日までの売れた数・前年に行の無い店は空）と「前年比」（合計 ÷ 前年同日）の2行（PO 2026-12-17）。
 //   どの塊（商品・区分の計・全計）も、合計とＣＳ の右に「前年」「前年比」の2列＝日ごとの前年の同じ月日の売れた数（店の和）と、今年 ÷ 前年。合計の行＝前年同日と前年同日比（PO 2026-12-22「前年の数量及び進捗の両方」）。計の塊の数は店舗向けの計の下の前年の行と同じ。旧JAN のある商品は JAN の下に「旧 …」。
+//   区分が2つ以上の本は、1枚めに「カテゴリの進捗」のシート（区分 × 店の消化率・前年同日比・残数…）。中身は2枚めの「〇〇計」の塊を指す式＝同じ数（PO 2026-12-25「本部向けの方でも同様にカテゴリーでの進捗を追えるように」）。
 //   日付は「12月21日」の字で書く（見本の表示と同じ字・画面の Excel の表示でもそのまま見える）。
 //   シートに書く字（商品名・店名など）は値（共有の文字）として書く。式はこの部品が組んだ物だけ（データを式に混ぜない）。
 (function (root) {
@@ -27,6 +28,7 @@
   // 前年比（合計 ÷ 前年同日）: 100% 以上＝青・未満＝赤（3つの段の1つめと2つめに条件・しきいは表示の丸め 0.0% に合わせて 99.95%）
   var LYR_FMT = '[Red][<0.9995]0.0%;[Blue][>=0.9995]0.0%;0.0%';
   var MOVE_FMT = '+#,##0;-#,##0;0'; // 店舗間移動の数（個）
+  var CAT_SHEET = 'カテゴリの進捗', CAT_GAP = 10, TINT = { up: 'CFE3F7', down: 'F9D5D3' }; // 区分の消化率が、計画のある店の平均より 10 ポイント以上 高い店＝青・低い店＝赤の地
   var cn = P.colName, rangeOf = P.rangeOf;
 
   /** ひな形を読む → { styles, theme, rows（行→{attrs, cells: 列→書式}）, cols, totalCol, csCol, 頭と尻の設定 } */
@@ -62,7 +64,7 @@
     var next = 164; var idRe = /numFmtId="(\d+)"/g; var mi;
     var nfs = /<numFmts\b[^>]*>([\s\S]*?)<\/numFmts>/.exec(xml);
     while (nfs && (mi = idRe.exec(nfs[1]))) next = Math.max(next, Number(mi[1]) + 1);
-    var added = [], fmts = [], fonts = [], cache = new Map();
+    var added = [], fmts = [], fonts = [], fills = [], borders = [], cache = new Map();
     function withFmt(s, code) {
       var key = s + '|' + code; if (cache.has(key)) return cache.get(key);
       var id = next++;
@@ -94,16 +96,31 @@
       x = x.replace(/<alignment[^>]*>/, '<alignment horizontal="center" vertical="center" wrapText="1"/>');
       var n = xfs.length + added.length; added.push(x); cache.set(key, n); return n;
     }
+    /** 新しい書式: { sz, bold, fill（RGB）, fmt, align, line（細い罫線）, shrink }（カテゴリの進捗のシート） */
+    function make(o) {
+      var key = JSON.stringify(o); if (cache.has(key)) return cache.get(key);
+      var inner = function (tag) { return new RegExp('<' + tag + '\\b[^>]*>([\\s\\S]*?)<\\/' + tag + '>').exec(xml)[1]; };
+      var nFont = inner('fonts').match(/<font\b/g).length, nFill = inner('fills').match(/<fill\b/g).length;
+      fonts.push('<font>' + (o.bold ? '<b/>' : '') + '<sz val="' + (o.sz || 11) + '"/><color theme="1"/><name val="ＭＳ Ｐゴシック"/><family val="3"/><charset val="128"/></font>');
+      if (o.fill) fills.push('<fill><patternFill patternType="solid"><fgColor rgb="FF' + o.fill + '"/><bgColor indexed="64"/></patternFill></fill>');
+      if (o.fmt) fmts.push('<numFmt numFmtId="' + (next++) + '" formatCode="' + P.escAttr(o.fmt) + '"/>');
+      if (o.line && !borders.length) borders.push('<border><left style="thin"><color rgb="FFBFBFBF"/></left><right style="thin"><color rgb="FFBFBFBF"/></right><top style="thin"><color rgb="FFBFBFBF"/></top><bottom style="thin"><color rgb="FFBFBFBF"/></bottom><diagonal/></border>');
+      var x = '<xf numFmtId="' + (o.fmt ? next - 1 : 0) + '" fontId="' + (nFont + fonts.length - 1) + '" fillId="' + (o.fill ? nFill + fills.length - 1 : 0) + '" borderId="' + (o.line ? inner('borders').match(/<border\b/g).length : 0) + '" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="' + (o.align || 'left') + '" vertical="center"' + (o.shrink ? ' shrinkToFit="1"' : '') + '/></xf>';
+      var n = xfs.length + added.length; added.push(x); cache.set(key, n); return n;
+    }
+    function grow(y, tag, one, more) { // 字・塗り・罫線の一覧の終わりに足す
+      return more.length ? y.replace(new RegExp('<' + tag + '\\b[^>]*>([\\s\\S]*?)<\\/' + tag + '>'), function (m, inner) { return '<' + tag + ' count="' + (inner.match(new RegExp('<' + one + '\\b', 'g')).length + more.length) + '">' + inner + more.join('') + '</' + tag + '>'; }) : y;
+    }
     function out() {
       if (!added.length) return xml;
       var y = xml.replace(cx[0], '<cellXfs count="' + (xfs.length + added.length) + '">' + cx[2] + added.join('') + '</cellXfs>');
-      if (fonts.length) y = y.replace(/<fonts\b[^>]*>([\s\S]*?)<\/fonts>/, function (m, inner) { return '<fonts count="' + (inner.match(/<font\b/g).length + fonts.length) + '">' + inner + fonts.join('') + '</fonts>'; });
+      y = grow(grow(grow(y, 'fonts', 'font', fonts), 'fills', 'fill', fills), 'borders', 'border', borders);
       if (!fmts.length) return y;
       var nf = /<numFmts count="(\d+)">([\s\S]*?)<\/numFmts>/.exec(y);
       return nf ? y.replace(nf[0], '<numFmts count="' + (Number(nf[1]) + fmts.length) + '">' + nf[2] + fmts.join('') + '</numFmts>')
         : y.replace(/(<styleSheet\b[^>]*>)/, '$1<numFmts count="' + fmts.length + '">' + fmts.join('') + '</numFmts>');
     }
-    return { withFmt: withFmt, withShrink: withShrink, withSmallWrap: withSmallWrap, isGeneral: function (s) { return /numFmtId="0"/.test(xfOf(s)); }, xml: out };
+    return { withFmt: withFmt, withShrink: withShrink, withSmallWrap: withSmallWrap, make: make, isGeneral: function (s) { return /numFmtId="0"/.test(xfOf(s)); }, xml: out };
   }
 
   function dayLabel(iso) { return Number(iso.slice(5, 7)) + '月' + Number(iso.slice(8, 10)) + '日'; }
@@ -123,19 +140,21 @@
     return room / scale * 0.97;
   }
 
-  /** 画面が升を引く口（店舗間移動の矢印・表の商品を押して選ぶ。形は form_sample.atOf と同じ・シートは1枚）。find＝その日の実績の行×店の列／hit(シート, 行, 列) */
-  function atOf(g, blocks, COL) {
+  /** 画面が升を引く口（店舗間移動の矢印・表の商品を押して選ぶ。形は form_sample.atOf と同じ）。base＝商品の塊のシートの番号（前に「カテゴリの進捗」があれば 1）・cat＝その進捗のシートの升。find＝その日の実績の行×店の列／hit(シート, 行, 列) */
+  function atOf(g, blocks, COL, base, cat) {
+    var here = function (sheet) { return sheet === undefined || sheet === base; };
     var idx = {}; (g.mDays.length ? [g.mDays] : []).concat(g.spans).forEach(function (ds, k) { ds.forEach(function (d) { idx[d] = k; }); });
     var rowsOf = function (b, dates) { return Array.from(new Set(dates.map(function (d) { return idx[d]; }).filter(function (k) { return k !== undefined; }))).map(function (k) { return b.acts[k]; }); };
     return {
-      row: function (jan, sheet) { var b = sheet ? null : blocks.find(function (x) { return x.jan === jan; }); return b ? { sheet: 0, r: b.d0, c: 2 } : null; }, // 探す欄が飛ぶ先＝商品名の升
+      row: function (jan, sheet) { var b = here(sheet) ? blocks.find(function (x) { return x.jan === jan; }) : null; return b ? { sheet: base, r: b.d0, c: 2 } : null; }, // 探す欄が飛ぶ先＝商品名の升
       // 届いていない日の印の升（form_sample.atOf と同じ口）: その日の実績の行の、見出し・店の列・合計
-      days: function (jan, dates) { var b = blocks.find(function (x) { return x.jan === jan; }); return b ? rowsOf(b, dates).reduce(function (l, r) { l.push({ r: r, c: 8 }); for (var c = COL.st0; c <= COL.tot; c++) l.push({ r: r, c: c }); return l; }, []) : []; },
-      heads: function (dates) { return blocks.reduce(function (l, b) { return l.concat(rowsOf(b, dates).map(function (r) { return { r: r, c: 8 }; })); }, []); },
-      store: function (code) { var i = g.stores.findIndex(function (s) { return String(s.code) === String(code); }); return i < 0 ? [] : blocks.map(function (b) { return { r: b.head, c: COL.st0 + i }; }); },
+      days: function (jan, dates, sheet) { if (!here(sheet)) return []; var b = blocks.find(function (x) { return x.jan === jan; }); return b ? rowsOf(b, dates).reduce(function (l, r) { l.push({ r: r, c: 8 }); for (var c = COL.st0; c <= COL.tot; c++) l.push({ r: r, c: c }); return l; }, []) : []; },
+      heads: function (dates, sheet) { return !here(sheet) ? [] : blocks.reduce(function (l, b) { return l.concat(rowsOf(b, dates).map(function (r) { return { r: r, c: 8 }; })); }, []); },
+      store: function (code, sheet) { var i = g.stores.findIndex(function (s) { return String(s.code) === String(code); }); return i < 0 ? [] : !here(sheet) ? [{ r: cat.headRow, c: cat.st0 + i }] : blocks.map(function (b) { return { r: b.head, c: COL.st0 + i }; }); },
       tab: function () { return 0; },
-      find: function (code, jan, date) { var i = g.stores.findIndex(function (s) { return String(s.code) === String(code); }); var b = blocks.find(function (x) { return x.jan === jan; }); return i >= 0 && b && idx[date] !== undefined ? { sheet: 0, r: b.acts[idx[date]], c: COL.st0 + i } : null; },
-      hit: function (sheet, r, c) { var b = blocks.find(function (x) { return x.top <= r && r < x.gap; }); return b ? { jan: b.jan, code: c >= COL.st0 && c <= COL.stN ? String(g.stores[c - COL.st0].code) : '' } : null; }
+      find: function (code, jan, date) { var i = g.stores.findIndex(function (s) { return String(s.code) === String(code); }); var b = blocks.find(function (x) { return x.jan === jan; }); return i >= 0 && b && idx[date] !== undefined ? { sheet: base, r: b.acts[idx[date]], c: COL.st0 + i } : null; },
+      link: function (sheet) { return cat && sheet !== base ? cat.links : []; }, // 区分の名前の升 → 日ごとの数のある「〇〇計」の塊
+      hit: function (sheet, r, c) { var b = !here(sheet) ? null : blocks.find(function (x) { return x.top <= r && r < x.gap; }); return b ? { jan: b.jan, code: c >= COL.st0 && c <= COL.stN ? String(g.stores[c - COL.st0].code) : '' } : null; }
     };
   }
 
@@ -253,7 +272,7 @@
       rowAt(b.gap, T.gap);
     }
 
-    var blocks = [], order = [], catBlocks = []; var top = 1; // blocks＝商品の塊・order＝並びの順の全部の塊（改ページ用）
+    var blocks = [], order = [], sums = [], catBlocks = []; var top = 1; // blocks＝商品の塊・sums＝計の塊・order＝並びの順の全部の塊（改ページ用）
     var multi = new Set(items.map(function (it) { return it.category; })).size > 1; // 区分が2つ以上＝区分ごとの計の塊も
     /** 足し上げの塊（区分の計・全計）: parts（商品の塊）を店ごとに足す。おせちの形の「一番下は全計」と同じ */
     /** 数える商品: pick＝{ jan（1品） } か { cat（区分の名前・null＝全部） } */
@@ -267,10 +286,10 @@
       return any ? s : null;
     }
     /** 前年同日（前年の日ごとの数と同じ店×商品の、今年の実績の最後の日までの前年の和・無ければ null） */
-    function lySameOf(pick) {
-      var s = 0, any = false;
+    function lySameOf(pick, store) { // store＝その店だけ
+      var s = 0, any = false; var list = store ? [store] : g.stores;
       g.cats.forEach(function (c) {
-        c.items.forEach(function (it) { if (!picked(pick, c, it)) return; g.stores.forEach(function (st) { var cell = st.cells.get(it.jan); if (!cell || !cell.lyDay) return; var x = g.hasLy ? cell.lySame : cell.lyS; if (x !== null && x !== undefined) { any = true; s += x; } }); });
+        c.items.forEach(function (it) { if (!picked(pick, c, it)) return; list.forEach(function (st) { var cell = st.cells.get(it.jan); if (!cell || !cell.lyDay) return; var x = g.hasLy ? cell.lySame : cell.lyS; if (x !== null && x !== undefined) { any = true; s += x; } }); });
       });
       return any ? s : null;
     }
@@ -308,8 +327,58 @@
       }
       eachStore(function (c) { tb.acts.forEach(function (ar, k) { var x = parts.map(function (b) { return A(c, b.acts[k]); }).join(','); fx(ar, c, 'IF(COUNT(' + x + ')=0,"",SUM(' + x + '))'); }); });
       lyCols(tb, { cat: cat });
+      tb.label = cat === null ? label : String(cat || ''); tb.cat = cat; sums.push(tb);
       order.push(tb); top = tb.gap + 1;
       return tb;
+    }
+    /** 1枚めの「カテゴリの進捗」: 区分（終わりに全計）× 店の表を、見る順に縦に並べる。数は2枚めの計の塊を指す式。返す物はシート（P.sheetXml の形）＋ 升の場所 */
+    function progress() {
+      var A0 = 3, line = { line: true, shrink: true }, on = function (o) { return sty.make(Object.assign({}, line, o)); }; // 店の列の始まり（A＝区分・B＝合計）
+      var out = { rows: new Map(), head: null, links: [], rates: [] };
+      var row = function (r, ht) { var x = { attrs: ' ht="' + ht + '" customHeight="1"', cells: new Map() }; out.rows.set(r, x); return x.cells; };
+      var from = function (b, key, c) { return b[key] ? P.qname(name) + '!' + A(c === 2 ? COL.tot : COL.st0 + c - A0, b[key]) : null; };
+      var PCT = '0%', NUM = '#,##0;[Red]-#,##0';
+      var tables = [ // key＝計の塊の行・ly＝前年同日の数（塊に行が無い本は、ここで数える）
+        { t: '消化率', key: 'rate', fmt: PCT }, { t: '前年同日比', fmt: PCT, ratio: true }, { t: '残数', key: 'rest', fmt: NUM }, { t: '売れた数', key: 'total', fmt: NUM }, { t: '計画数', key: 'plan', fmt: NUM }, { t: '前年同日の売れた数', key: 'lyS', fmt: NUM, ly: true }
+      ].filter(function (x) { return !(x.ratio || x.ly) || lySameOf({ cat: null }) !== null; });
+      var head = row(1, 24), big = sty.make({ sz: 14, bold: true, shrink: true }); head.set(1, { v: name, s: big }); head.set(A0, { v: CAT_SHEET + (g.asOf ? '（' + dayLabel(g.asOf) + 'まで）' : ''), s: sty.make({ sz: 14, bold: true }) }); // 左の2列は止まる＝題を分けて置く
+      var note = row(2, 18); note.set(1, { v: '消化率の色＝計画のある店の平均と比べて', s: sty.make({ sz: 10, shrink: true }) });
+      note.set(A0, { v: '進んでいる', s: on({ fill: TINT.up, align: 'center' }) }); note.set(A0 + 1, { v: '遅れている', s: on({ fill: TINT.down, align: 'center' }) }); note.set(A0 + 2, { v: '10 ポイント以上の差', s: sty.make({ sz: 10 }) });
+      var r = 4, at = new Map(); // at: 表の名前 → 初めの行
+      tables.forEach(function (tb) { at.set(tb.t, r + 1); tb.r = r; r += sums.length + 2; });
+      tables.forEach(function (tb) {
+        var h = row(tb.r, 20); h.set(1, { v: tb.t, s: on({ sz: 12, bold: true, fill: '92D050' }) }); h.set(2, { v: '合計', s: on({ bold: true, fill: '92D050', align: 'center' }) });
+        g.stores.forEach(function (s, i) { h.set(A0 + i, { v: s.name, s: on({ fill: '92D050', align: 'center' }) }); });
+        if (!out.head) out.head = tb.r;
+        sums.forEach(function (b, k) {
+          var rr = tb.r + 1 + k, all = b.cat === null, cells = row(rr, 18), line1 = [];
+          cells.set(1, { v: b.label, s: on({ bold: all, fill: all ? 'F2F2F2' : null }) }); out.links.push({ r: rr, c: 1, to: { sheet: 1, r: b.d0, c: 2 } });
+          for (var c = 2; c < A0 + nS; c++) {
+            var cell = { s: on({ bold: all || c === 2, fill: all || c === 2 ? 'F2F2F2' : null, fmt: tb.fmt, align: 'right' }) }, f = tb.key ? from(b, tb.key, c) : null; cells.set(c, cell);
+            if (tb.ratio) { var q = A(c, at.get('売れた数') + k), ly = A(c, at.get('前年同日の売れた数') + k); cell.f = 'IF(N(' + ly + ')=0,"",' + q + '/' + ly + ')'; }
+            else if (tb.ly && !f) cell.v = lySameOf({ cat: b.cat }, c === 2 ? null : g.stores[c - A0]);
+            else if (!(g.areaMode && c > 2 && (tb.key === 'plan' || tb.key === 'rest'))) cell.f = f; // エリアの合計だけの計画は、店の計画と残数が無い
+            if (tb.key === 'rate' && c > 2 && !all) line1.push(cell);
+          }
+          if (tb.key === 'rate') out.rates.push([line1, k]);
+        });
+      });
+      var cols = '<cols><col min="1" max="1" width="26" customWidth="1"/><col min="2" max="' + (A0 + nS - 1) + '" width="10" customWidth="1"/></cols>';
+      var body = { rows: out.rows, merges: ['A1:B1', 'A2:B2'], head: { sheetPr: '<sheetPr><pageSetUpPr fitToPage="1"/></sheetPr>', view: '<sheetViews><sheetView showGridLines="0" tabSelected="1" workbookViewId="0"><pane xSplit="2" topLeftCell="C1" activePane="topRight" state="frozen"/><selection pane="topRight" activeCell="C1" sqref="C1"/></sheetView></sheetViews>', sheetFormatPr: '<sheetFormatPr defaultRowHeight="13.5"/>', cols: cols },
+        tail: { phoneticPr: '<hyperlinks>' + out.links.map(function (x) { return '<hyperlink ref="' + A(x.c, x.r) + '" location="' + P.escAttr(P.qname(name) + '!' + A(x.to.c, x.to.r)) + '" display="' + P.escAttr(out.rows.get(x.r).cells.get(x.c).v) + '"/>'; }).join('') + '</hyperlinks>', pageMargins: tpl.pageMargins, pageSetup: '<pageSetup paperSize="9" orientation="landscape" fitToHeight="0"/>' },
+        headRow: out.head, st0: A0, links: out.links,
+        /** 式の答えと、消化率の色（画面に出る％の差で見る） → 式の数 */
+        finish: function (calc) {
+          var n = 0; out.rows.forEach(function (x, r1) { x.cells.forEach(function (cell, c) { if (cell.f) { n++; cell.v = calc.value(CAT_SHEET, r1, c); } }); });
+          var numAt = function (t, k, i) { return Number(out.rows.get(at.get(t) + k).cells.get(A0 + i).v) || 0; };
+          out.rates.forEach(function (x) { // 比べる先＝計画のある店だけの平均（合計の率は、計画の無い店で売れた分も入って高く出る）
+            var on1 = x[0].map(function (cell, i) { return { cell: cell, i: i }; }).filter(function (y) { return typeof y.cell.v === 'number'; });
+            var sold = 0, plan1 = 0; on1.forEach(function (y) { sold += numAt('売れた数', x[1], y.i); plan1 += numAt('計画数', x[1], y.i); });
+            on1.forEach(function (y) { var d = Math.round(y.cell.v * 100) - Math.round(sold / plan1 * 100); if (Math.abs(d) >= CAT_GAP) y.cell.s = on({ bold: false, fill: d > 0 ? TINT.up : TINT.down, fmt: PCT, align: 'right' }); });
+          });
+          return n;
+        } };
+      return body;
     }
     items.forEach(function (it, bi) {
       var irisu = typeof it.irisu === 'number' && it.irisu > 0 ? it.irisu : 1; // 入数の無い商品は 1（数のまま）
@@ -388,7 +457,7 @@
     if (tailDef) colXml += '<col min="' + (COL.lyr + 1) + '" max="256" ' + tailDef.attrs + '/>';
     colXml += '</cols>';
     // 表示: 見本と同じ（改ページの見え方・倍率）＋商品の列（A〜H）を固定（店を右へ送っても、どの商品の数かが見える・紙の形は変わらない）
-    var view = '<sheetViews><sheetView tabSelected="1" ' + tpl.viewAttrs + '><pane xSplit="8" topLeftCell="I1" activePane="topRight" state="frozen"/><selection pane="topRight" activeCell="I1" sqref="I1"/></sheetView></sheetViews>';
+    var view = '<sheetViews><sheetView ' + (multi ? '' : 'tabSelected="1" ') + tpl.viewAttrs + '><pane xSplit="8" topLeftCell="I1" activePane="topRight" state="frozen"/><selection pane="topRight" activeCell="I1" sqref="I1"/></sheetView></sheetViews>';
     var sheet = {
       name: name, rows: rows, merges: merges, breaks: breaks,
       head: { sheetPr: tpl.sheetPr, view: view, sheetFormatPr: tpl.sheetFormatPr, cols: colXml },
@@ -396,9 +465,10 @@
     };
 
     // 式の答え（式の字から計算する＝式と答えが食い違わない）
+    var prog = null, names = multi ? [CAT_SHEET, name] : [name], base = names.length - 1;
     var calc = C.Calc({
-      order: [name],
-      cell: function (nm, r, c) { var row = rows.get(r); var x = row && row.cells.get(c); return x ? { v: x.v, f: x.f } : null; }
+      order: names,
+      cell: function (nm, r, c) { var row = (nm === name ? rows : prog.rows).get(r); var x = row && row.cells.get(c); return x ? { v: x.v, f: x.f } : null; }
     });
     var nf = 0, answers = [];
     rows.forEach(function (row, r) { row.cells.forEach(function (cell, c) { if (cell.f) { nf++; answers.push([cell, calc.value(name, r, c)]); } }); });
@@ -412,13 +482,14 @@
         cell.s = sty.withShrink(s0);
       });
     });
-    var sst = new P.Sst();
+    var sst = new P.Sst(); var out = [{ name: name, xml: P.sheetXml(sheet, sst) }];
+    if (multi) { prog = progress(); nf += prog.finish(calc); out.unshift({ name: CAT_SHEET, xml: P.sheetXml(prog, sst) }); }
     var bytes = await P.pack({
-      sheets: [{ name: name, xml: P.sheetXml(sheet, sst) }], styles: sty.xml(), theme: tpl.theme, sst: sst,
-      names: [{ name: '_xlnm.Print_Area', sheet: 0, ref: P.qname(name) + '!$A$1:$' + cn(COL.lyr) + '$' + last }], active: 0
+      sheets: out, styles: sty.xml(), theme: tpl.theme, sst: sst,
+      names: [{ name: '_xlnm.Print_Area', sheet: base, ref: P.qname(name) + '!$A$1:$' + cn(COL.lyr) + '$' + last }], active: 0
     }, { when: opts.when });
     var upto = g.asOf ? ' ' + Number(g.asOf.slice(5, 7)) + '月' + Number(g.asOf.slice(8, 10)) + '日まで' : '';
-    return { bytes: bytes, fileName: '消化率表 ' + S.bookLabel(opts.area, plan) + '（本部向け）' + upto + '.xlsx', sheets: [name], formulas: nf, asOf: g.asOf, days: g.days, spans: g.spans, mDays: g.mDays, at: atOf(g, blocks, COL) };
+    return { bytes: bytes, fileName: '消化率表 ' + S.bookLabel(opts.area, plan) + '（本部向け）' + upto + '.xlsx', sheets: names, formulas: nf, asOf: g.asOf, days: g.days, spans: g.spans, mDays: g.mDays, at: atOf(g, blocks, COL, base, prog) };
   }
 
   var api = { build: build, loadTemplate: loadTemplate };

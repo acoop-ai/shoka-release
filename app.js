@@ -8,7 +8,7 @@
   'use strict';
   var C = window.APP_CONFIG || {};
   var S = window.Shoka, F = window.ShokaFormSample, FS = window.ShokaFormShan, BK = window.BumonBook, V = window.BumonView, X = window.YakuinXlsx;
-  var APP_BUILD = 'shoka-web-0.6.9'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
+  var APP_BUILD = 'shoka-web-0.7.0'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
   var MB = window.Mitsubachi || null; // ミツバチの部品（_共通/ミツバチ の写し・直すのは正だけ）
   var SESSION_KEY = 'shoka-session-v1';
   // 表の形（PO 2026-12-21）: 店舗向け＝見本 3-1/3-2 の形（店ごとのシート）・本部向け＝バイヤーの進捗リストの縦の形。その人のブラウザが覚え、どの商品群も出力も同じ形
@@ -457,7 +457,9 @@
   /** いまの所を「ひとつ前に戻る」に1つ積む */
   function remember() { st.hist.push(snapshot()); if (st.hist.length > 50) st.hist.shift(); $('back').disabled = false; st.want = null; }
   /** 商品群とエリアを選ぶ。もう開いていれば false */
-  function toTable(p, area) { if (st.planId === p.id && st.area === area) return false; st.dept = p.dept; st.planId = p.id; st.area = area; st.start = ''; st.sheet = 0; return true; }
+  function toTable(p, area) { if (st.planId === p.id && st.area === area) return false; st.dept = p.dept; st.planId = p.id; st.area = area; st.start = ''; st.sheet = homeSheet(); return true; }
+  /** 表を替えたときに開くシート（本部向けで「カテゴリの進捗」でなく商品の表のタブを選んだ人は、次の表でも商品の表） */
+  function homeSheet() { return st.form === 'hq' && st.list ? 1 : 0; }
   function change(fn) {
     remember(); fn(); renderAll();
   }
@@ -512,7 +514,7 @@
   function selectArea(a) {
     if (a === st.area) return;
     change(function () {
-      st.area = a; st.sheet = 0;
+      st.area = a; st.sheet = homeSheet();
       var p = plan(); if (p && inArea(p, a)) return;
       var q = firstPlan(a, st.dept) || firstPlan(a);
       if (q) { st.dept = q.dept; st.planId = q.id; st.start = ''; }
@@ -521,7 +523,7 @@
   function selectPlan(id) {
     var p = planById(id); if (!p) return;
     change(function () {
-      st.dept = p.dept; st.planId = p.id; st.start = ''; st.sheet = 0;
+      st.dept = p.dept; st.planId = p.id; st.start = ''; st.sheet = homeSheet();
       if (!inArea(p, st.area)) st.area = areasOf(p)[0];
     });
   }
@@ -805,12 +807,12 @@
     var wrap = $('xlWrap'), views = b.views; endXlWait();
     var want = st.want; st.want = null; hideTip();
     if (want && want.name) { var wi = views.sheets.findIndex(function (s) { return s.name === want.name; }); if (wi >= 0) st.sheet = wi; }
-    var i = Math.max(0, Math.min(st.sheet, views.sheets.length - 1));
+    var i = st.sheet = Math.max(0, Math.min(st.sheet, views.sheets.length - 1));
     $('sheetTabs').innerHTML = views.sheets.map(function (s, j) { return '<button type="button" class="tb" data-sheet="' + j + '" aria-pressed="' + (j === i) + '">' + esc(s.name) + '</button>'; }).join('');
     var sv = st.view, tabs = $('sheetTabs').children; // 店のシートの札にも（札の字はシートの名前のまま＝印は CSS で出す）
     [[sv.noPlan, '計画なし'], [sv.silent.map(function (x) { return x.code; }), '実績なし']].forEach(function (q) { q[0].forEach(function (c) { var t = tabs[b.res.at.tab(c)]; if (t && b.res.at.tab(c)) t.setAttribute('data-m', q[1]); }); });
     $('xlBar').hidden = false;
-    $('xlCap').innerHTML = '<span class="hlm">この表で確認</span>' + esc(formName(b.form)) + '・シート「' + esc(views.sheets[i].name) + '」・保存する本と同じ中身<span class="lgd">空欄＝納品の前・計画の無い商品・実績がまだ無い日 ／ 0＝売れなかった</span>' + (alertRows(b, i).size ? '<span class="lgd alk"><i></i>届いていない所（押すと中身）</span>' : '') + (marksOf(b).has(i) ? '<span class="lgd mvl"><span class="mvk out">↑ 持ち出し</span><span class="mvk in">↓ 持ち込み</span>押すと相手の店へ</span>' : '');
+    $('xlCap').innerHTML = '<span class="hlm">この表で確認</span>' + esc(formName(b.form)) + '・シート「' + esc(views.sheets[i].name) + '」・保存する本と同じ中身<span class="lgd">空欄＝納品の前・計画の無い商品・実績がまだ無い日 ／ 0＝売れなかった</span>' + (b.res.at.link && b.res.at.link(i).length ? '<span class="lgd">カテゴリの名前を押すと、日ごとの数へ</span>' : '') + (alertRows(b, i).size ? '<span class="lgd alk"><i></i>届いていない所（押すと中身）</span>' : '') + (marksOf(b).has(i) ? '<span class="lgd mvl"><span class="mvk out">↑ 持ち出し</span><span class="mvk in">↓ 持ち込み</span>押すと相手の店へ</span>' : '');
     $('xlCap').hidden = false;
     var left = wrap.scrollLeft, top = wrap.scrollTop, same = dom.key === b.key;
     if (!same) { dom = { key: b.key, panes: {}, css: {} }; wrap.innerHTML = ''; }
@@ -1217,8 +1219,15 @@
       td.classList.add('alc'); td.insertBefore(bt, td.firstChild);
     });
   }
+  /** カテゴリの名前（本部向けの1枚め）を、日ごとの数のある所へ飛ぶ釦に */
+  function putLinks(b, i) {
+    (b.res.at.link ? b.res.at.link(i) : []).forEach(function (x) {
+      var td = cellAt(b, i, x.r, x.c); if (!td || td.querySelector('.catgo')) return;
+      var bt = document.createElement('button'); bt.type = 'button'; bt.className = 'catgo'; bt.textContent = td.textContent; bt.title = '日ごとの数を見る'; bt.onclick = function () { remember(); landRow(openCell(b, x.to)); }; td.textContent = ''; td.appendChild(bt);
+    });
+  }
   function putMarks(b, i, part) {
-    putAlerts(b, i, part);
+    putLinks(b, i); putAlerts(b, i, part);
     (marksOf(b).get(i) || []).forEach(function (x) {
       if (part) { var k = rowAt(b.models[i], x.r); if (k === undefined || k < part.__a || k >= part.__z) return; }
       var td = cellAt(b, i, x.r, x.c); if (!td || td.querySelector('.mvm.' + x.side)) return;
@@ -1389,7 +1398,11 @@
     var b = getBook(plan(), area); if (b.state === 'busy') { jumpTo('xlBar'); await b.promise; }
     if (turn !== mv.go || b.key !== bookKey(plan(), st.area)) return; // その間に別の所を選んだ
     var at = b.state === 'ok' ? b.res.at.row(jan) : null; if (!at) { jumpTo('concl'); return; }
-    var td = openCell(b, at); if (!td) { jumpTo('xlWrap'); return; }
+    landRow(openCell(b, at));
+  }
+  /** 着いた行を光らせる */
+  function landRow(td) {
+    if (!td) { jumpTo('xlWrap'); return; }
     var tr = td.parentNode; document.querySelectorAll('#xlWrap tr.fdrow').forEach(function (x) { x.classList.remove('fdrow'); });
     void tr.offsetWidth; tr.classList.add('fdrow'); setTimeout(function () { tr.classList.remove('fdrow'); }, 6200);
     $('xlWrap').focus({ preventScroll: true });
@@ -1457,7 +1470,7 @@
     $('sheetTabs').addEventListener('click', function (e) {
       var b = e.target.closest('[data-sheet]'); if (!b) return;
       st.sheet = Number(b.getAttribute('data-sheet'));
-      var bk = books.get(bookKey(plan(), st.area)); if (bk && bk.state === 'ok') renderViewer(bk);
+      var bk = books.get(bookKey(plan(), st.area)); if (bk && bk.state === 'ok') { if (st.form === 'hq' && bk.res.sheets.length > 1) st.list = st.sheet === 1; renderViewer(bk); }
       var again = $('sheetTabs').querySelector('[data-sheet="' + st.sheet + '"]'); if (again) again.focus();
     });
     $('outDept').onclick = outDept;
