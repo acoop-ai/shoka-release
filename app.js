@@ -8,7 +8,7 @@
   'use strict';
   var C = window.APP_CONFIG || {};
   var S = window.Shoka, NY = window.ShokaNewYear, F = window.ShokaFormSample, FS = window.ShokaFormShan, BK = window.BumonBook, V = window.BumonView, X = window.YakuinXlsx;
-  var APP_BUILD = 'shoka-web-0.8.1'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
+  var APP_BUILD = 'shoka-web-0.8.2'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
   var MB = window.Mitsubachi || null; // ミツバチの部品（_共通/ミツバチ の写し・直すのは正だけ）
   var SESSION_KEY = 'shoka-session-v1';
   // 表の形（PO 2026-12-21）: 店舗向け＝見本 3-1/3-2 の形（店ごとのシート）・本部向け＝バイヤーの進捗リストの縦の形。その人のブラウザが覚え、どの商品群も出力も同じ形
@@ -601,7 +601,6 @@
   }
   /** 前年比（今年 ÷ 前年同日）: 100% 以上＝青・未満＝赤（Excel の前年比の列と同じしきい＝表示の丸め 100.0%） */
   function ratioHtml(x) { return '<span class="' + (x >= 0.9995 ? 'up' : 'down') + '">' + pct(x) + '</span>'; }
-  function hasLyPlan(p) { return !!(p.lastyear && p.lastyear.plan && Object.keys(p.lastyear.plan).length); }
   function renderSummary(p, v) {
     var t = v.total; var ai = asOfIdx(v); var ref = ai >= 0 ? ai : v.cols.length - 1;
     var sold = cum(t.q, ai); var rate = ai >= 0 && t.plan ? sold / t.plan : null; // 分母＝納品数の合計（在庫とみなす・見本と同じ）
@@ -611,11 +610,10 @@
     var lyShown = false; // 前年と比べる数を出したか（前年の実績が入っていない日の知らせを添える）
     if (v.asOf) {
       var lyTxt = '';
-      if (lyRate != null) { lyTxt = '・前年の同じ日 ' + pct(lyRate) + '（' + pt(rate != null ? rate - lyRate : null) + '）'; lyShown = true; }
-      else if (!hasLyPlan(p)) { // 前年の計画が無い商品群: 前年同日の売れた数と前年比（Excel の 前年同日・前年比 の列の全計と同じ数・PO 12/17）
-        if (t.lySHas) { lyTxt = '・前年同日 ' + int(t.lyS) + ' 個' + (t.lyS ? '・前年比 ' + ratioHtml(sold / t.lyS) : ''); lyShown = true; }
-        else lyTxt = '・前年の実績はまだ入っていません';
-      }
+      if (lyRate != null) lyTxt = '・前年の同じ日 ' + pct(lyRate) + '（' + pt(rate != null ? rate - lyRate : null) + '）'; // 前年の計画がある商品群（おせち）
+      // どの商品群も: 前年同日の売れた数と前年比（Excel の 前年同日・前年比 の列の全計と同じ数・PO 12/17・おせちは 12/27）
+      if (t.lySHas) { lyTxt += '・前年同日 ' + int(t.lyS) + ' 個' + (t.lyS ? '・前年比 ' + ratioHtml(sold / t.lyS) : ''); lyShown = true; }
+      else lyTxt = '・前年の実績はまだ入っていません';
       $('concl').innerHTML = esc(title) + '：' + md(v.asOf) + ' までの消化率 ' + pct(rate) + '<span class="sub">売れた ' + int(sold) + ' ／ 計画 ' + int(t.plan) + ' 個' + (t.plan ? '・送り込みの残り ' + int(t.left) + ' 個' : '') + lyTxt + '</span>';
     } else {
       $('concl').innerHTML = esc(title) + '：今年の実績はまだ入っていません<span class="sub">計画 ' + int(t.plan) + ' 個・' + (p.first_delivery ? '初回の納品 ' + md(p.first_delivery) : '納品日は計画表に無し') + '・販売の終わり ' + md(p.sell_end) + (lyRate != null ? '・前年の最終の消化率 ' + pct(lyRate) : '') + '</span>';

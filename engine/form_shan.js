@@ -6,7 +6,7 @@
 //   計算で出せる所は式（答えも入れる）。元の表の式の誤りは直す（ほかの商品の入数・納価を指す式・手で打った数・0 で割る所）。
 //   売れた数の数え方は おせちの形と同じ（form_sample.gather: 店に初めて納める日から・来ていない日は空）。一覧の終わりに全計の塊。
 //   区分（計画の本の categories）が2つ以上ある本は、全部の商品の下に「〇〇計」の塊をまとめて並べ、終わりが全計（PO 2026-12-25「今のシートの下に表を増やすだけの方が良い」。前は区分の終わりごとに挟んでいた）。区分が1つの本は全計だけ。計の塊は全計と同じ形で、品名の升に「〇〇計」・JAN の升に「カテゴリ合計」。
-//   前年の計画が無い商品群: 消化率の下に「前年同日」（前年の同じ月日までの売れた数・前年に行の無い店は空）と「前年比」（合計 ÷ 前年同日）の2行（PO 2026-12-17）。計の塊は、前年の計画がある商品群（おせち）にも出す（カテゴリの進捗を店ごとに見る・0.8.0）。
+//   どの塊も、消化率の下に「前年同日」（前年の同じ月日までの売れた数・前年に行の無い店は空）と「前年比」（合計 ÷ 前年同日）の2行（PO 2026-12-17・おせちの商品の塊は 12/27）。
 //   どの塊（商品・区分の計・全計）も、合計とＣＳ の右に「前年」「前年比」の2列＝日ごとの前年の同じ月日の売れた数（店の和）と、今年 ÷ 前年。合計の行＝前年同日と前年同日比（PO 2026-12-22「前年の数量及び進捗の両方」）。計の塊の数は店舗向けの計の下の前年の行と同じ。旧JAN のある商品は JAN の下に「旧 …」。
 //   日付は「12月21日」の字で書く（見本の表示と同じ字・画面の Excel の表示でもそのまま見える）。
 //   シートに書く字（商品名・店名など）は値（共有の文字）として書く。式はこの部品が組んだ物だけ（データを式に混ぜない）。
@@ -150,7 +150,6 @@
     if (!F || !F.gather) throw new Error('form_sample.js を先に読み込んでください（売れた数の数え方を同じにするため）。');
     var tpl = opts.tpl || await loadTemplate(opts.template);
     var g = F.gather(planBook, plan, ledger, opts);
-    var lyRows = g.lyMode === 'same'; // 前年同日・前年比の2行
     var items = []; g.cats.forEach(function (c) { c.items.forEach(function (it) { items.push(it); }); });
     // 計画も売れた数も無い商品は出さない（計画 0 の商品で塊を空けない。PO 12/15）。店は、計画が無くても全店を出す（PO 12/23）
     var live = function (cell) { return !!cell && !cell.blank && ((cell.plan || 0) > 0 || cell.q.some(function (x) { return !!x; }) || !!cell.ap || cell.moved); }; // 全部よその店へ移した店も、移動の行を見せるため出す
@@ -202,7 +201,7 @@
       b.acts = actLabels.map(function (x, k) { return b.plan + 1 + k; });
       b.total = b.plan + 1 + actLabels.length; b.rest = b.total + 1;
       if (isSum) { b.left = b.rest + 1; b.rate = b.left + 1; } else b.rate = b.rest + 1; // 計の塊だけ「送り込みの残り」の行（PO 12/22）
-      if (lyRows || (isSum && lySameOf({ cat: null }) !== null)) { b.lyS = b.rate + 1; b.lyR = b.lyS + 1; b.sales = b.lyR + 1; } else b.sales = b.rate + 1;
+      b.lyS = b.rate + 1; b.lyR = b.lyS + 1; b.sales = b.lyR + 1;
       b.avg = b.sales + 1; b.profit = b.avg + 1; b.gap = b.profit + 1;
       return b;
     }
@@ -236,14 +235,12 @@
       }
       r = b.rate; rowAt(r, T.rate); put(r, 8, '消化率');
       rangeOf(COL.st0, COL.tot).forEach(function (c) { fx(r, c, 'IF(N(' + A(c, b.plan) + ')=0,"",' + A(c, b.total) + '/' + A(c, b.plan) + ')'); rate(r, c); });
-      if (b.lyS) {
-        // 前年同日（商品の塊の店の数は、下の商品の段で入れる）・前年比（前年が空か 0 なら空）。書式は 残数・消化率 の行を写す
-        r = b.lyS; rowAt(r, T.rest); put(r, 8, '前年同日');
-        if (total) eachStore(function (c, s) { if (lyRows) fx(r, c, sumOf(c, 'lyS', true)); else put(r, c, lySameOf({ cat: b.cat }, s)); });
-        fx(r, COL.tot, rowSumB(r));
-        r = b.lyR; rowAt(r, T.rate); put(r, 8, '前年比');
-        rangeOf(COL.st0, COL.tot).forEach(function (c) { fx(r, c, 'IF(N(' + A(c, b.lyS) + ')=0,"",' + A(c, b.total) + '/' + A(c, b.lyS) + ')'); var cell = cellOf(r, c); cell.s = sty.withFmt(cell.s, LYR_FMT); });
-      }
+      // 前年同日（商品の塊の店の数は、下の商品の段で入れる）・前年比（前年が空か 0 なら空）。書式は 残数・消化率 の行を写す
+      r = b.lyS; rowAt(r, T.rest); put(r, 8, '前年同日');
+      if (total) eachStore(function (c) { fx(r, c, sumOf(c, 'lyS', true)); });
+      fx(r, COL.tot, rowSumB(r));
+      r = b.lyR; rowAt(r, T.rate); put(r, 8, '前年比');
+      rangeOf(COL.st0, COL.tot).forEach(function (c) { fx(r, c, 'IF(N(' + A(c, b.lyS) + ')=0,"",' + A(c, b.total) + '/' + A(c, b.lyS) + ')'); var cell = cellOf(r, c); cell.s = sty.withFmt(cell.s, LYR_FMT); });
       r = b.sales; rowAt(r, T.sales); put(r, 8, '売上実績');
       if (total) eachStore(function (c) { fx(r, c, sumOf(c, 'sales', true)); });
       fx(r, COL.tot, rowSum(r));
@@ -268,10 +265,10 @@
       return any ? s : null;
     }
     /** 前年同日（前年の日ごとの数と同じ店×商品の、今年の実績の最後の日までの前年の和・無ければ null） */
-    function lySameOf(pick, store) { // store＝その店だけ
-      var s = 0, any = false; var list = store ? [store] : g.stores;
+    function lySameOf(pick) {
+      var s = 0, any = false;
       g.cats.forEach(function (c) {
-        c.items.forEach(function (it) { if (!picked(pick, c, it)) return; list.forEach(function (st) { var cell = st.cells.get(it.jan); if (!cell || !cell.lyDay) return; var x = g.hasLy ? cell.lySame : cell.lyS; if (x !== null && x !== undefined) { any = true; s += x; } }); });
+        c.items.forEach(function (it) { if (!picked(pick, c, it)) return; g.stores.forEach(function (st) { var cell = st.cells.get(it.jan); if (cell && cell.lyS !== null) { any = true; s += cell.lyS; } }); });
       });
       return any ? s : null;
     }
@@ -359,7 +356,7 @@
         b.acts.forEach(function (ar, k) { put(ar, c, cell ? cell.q[actCols[k]] : null); });
         var amt = null; if (cell) actCols.forEach(function (i) { if (cell.a[i] !== null && cell.a[i] !== undefined) amt = (amt || 0) + cell.a[i]; });
         put(b.sales, c, amt);
-        if (lyRows) put(b.lyS, c, cell ? cell.lyS : null); // 前年に行の無い店は空（0 と見せない）
+        put(b.lyS, c, cell ? cell.lyS : null); // 前年に行の無い店は空（0 と見せない）
       });
       lyCols(b, { jan: it.jan });
       b.category = it.category; blocks.push(b); order.push(b); top = b.gap + 1;
