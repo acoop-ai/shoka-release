@@ -377,6 +377,36 @@
     }
     return here;
   }
+  /** 戻しの数を、残っている元の移動のどれに当てるか（同じ数の物 → 足りる物のうち新しい物 → 新しい順）→ [{ move, take }] */
+  function takeBack(rows, qty) {
+    var out = rows.map(function (r) { return { move: r.move, take: 0 }; }), hit = -1, left = qty;
+    rows.forEach(function (r, i) { if (r.rest > qty) hit = i; }); rows.forEach(function (r, i) { if (r.rest === qty) hit = i; });
+    if (hit >= 0) { out[hit].take = qty; return out; }
+    for (var i = rows.length - 1; i >= 0; i--) { out[i].take = Math.min(rows[i].rest, left); left -= out[i].take; }
+    return out;
+  }
+  /** 逆向きの移動を見つける（0.9.0・PO 2026-12-29「訂正なのか本当に差し戻しなのか」）。moves の並び＝入れた順に見て、同じ商品・同じ2店の、逆向きの分がまだ残っている所へ入れた物。日は問わない。
+   *  → { rest: Map(2店 → 残っている移動), found: Map(移動の番号 → 元の移動と当てた数 [{ move, take }])＝「本当に戻した」の印が無い物だけ }。窓口の backLeft_ と同じ決まり */
+  function backWalk(book, moves) {
+    var rest = new Map(), found = new Map();
+    (book ? moves || [] : []).forEach(function (m) {
+      if (moveTrouble(book, m)) return;
+      var k = pairOf(m), list = rest.get(k) || [], opp = oppOf(list, m), left = m.qty, l = landOf(book, m);
+      if (opp.length) {
+        var t = takeBack(opp, m.qty); if (!m.back) found.set(m.id, t);
+        t.forEach(function (x, i) { opp[i].rest -= x.take; left -= x.take; }); list = list.filter(function (r) { return r.rest > 0; });
+      }
+      if (left > 0) list.push({ move: m, rest: left, land: l.plan.id + '|' + l.item.jan });
+      rest.set(k, list);
+    });
+    return { rest: rest, found: found };
+  }
+  function pairOf(m) { var a = String(m.from), b = String(m.to); return a < b ? a + '|' + b : b + '|' + a; }
+  function oppOf(list, m) { return list.filter(function (r) { return String(r.move.from) === String(m.to) && String(r.move.to) === String(m.from) && r.land === m.plan + '|' + m.jan; }); }
+  /** これから入れる移動 n と逆向きの、残っている元の移動 → [{ move, take }]（無ければ空） */
+  function backMoves(book, moves, n) { var opp = oppOf(backWalk(book, moves).rest.get(pairOf(n)) || [], n); return opp.length ? takeBack(opp, n.qty) : []; }
+  /** 入れてある移動のうち、逆向きで、まだ確かめていない物 → Map(移動の番号 → [{ move, take }]) */
+  function turnedMoves(book, moves) { return backWalk(book, moves).found; }
   /** 移動を当てた計画の本 → { book, bad: [{ move, why }], over: [{ plan, jan, code, plan_qty }], lands: Map(移動の番号 → { plan, jan, area }＝着いた所) }。元の本は変えない。移動が無ければ同じ本のまま（出力は1字も変わらない）。
    *  移動先が商品群の店に無ければ、店の並びの順の所へ足す。移動の無い商品群・商品は元の物のまま（同じ物＝覚えた数を使い回せる） */
   function applyMoves(book, moves) {
@@ -633,7 +663,7 @@
   function cum(arr, i) { var s = 0; for (var k = 0; k <= i; k++) s += arr[k]; return s; }
 
   var api = { readActual: readActual, Ledger: Ledger, coversArea: coversArea, fillAreas: fillAreas, planJansOf: planJansOf, planView: planView, keepRec: keepRec, notKept: notKept, storesOf: storesOf, oldsOf: oldsOf, bookLabel: bookLabel, StoreIndex: StoreIndex, yearsAgo: yearsAgo, buildView: buildView, defaultStart: defaultStart, cum: cum, countCell: countCell, priceOf: priceOf, areaPlanOf: areaPlanOf, takenBy: takenBy,
-    applyMoves: applyMoves, landOf: landOf, moveTrouble: moveTrouble, movable: movable, planOf: planOf, planBefore: planBefore, countFrom: countFrom, unpackRec: unpackRec,
+    applyMoves: applyMoves, landOf: landOf, backMoves: backMoves, turnedMoves: turnedMoves, moveTrouble: moveTrouble, movable: movable, planOf: planOf, planBefore: planBefore, countFrom: countFrom, unpackRec: unpackRec,
     fail: fail, md: md, addDays: addDays, lastYear: lastYear, daysBetween: daysBetween };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.Shoka = api;
 })(typeof window !== 'undefined' ? window : globalThis);
