@@ -184,7 +184,22 @@ label.ck input { width: 18px; height: 18px; }
 .mvgo { display: flex; align-items: center; gap: 8px; }
 .mvwarn, .mvmsg { margin: 8px 0 0; font-size: 14px; } .mvwarn { color: var(--warn); font-weight: 600; } .mvwarn.ng, .mvmsg.ng { color: var(--ng); font-weight: 600; } .mvwarn:empty, .mvmsg:empty { display: none; }
 .mvbox .tbl.box { margin-top: 10px; max-height: 300px; } .mvallp { margin: 8px 0 0; } .mvallp[hidden] { display: none; }
-#tMoves .tag { margin-left: 8px; } #tMoves .old { display: block; font-size: 12px; color: var(--sub); } #tMoves td.act { white-space: nowrap; }
+#tMoves .tag { margin-left: 8px; } #tMoves .old { display: block; font-size: 12px; color: var(--sub); white-space: normal; max-width: 215px; overflow-wrap: anywhere; } #tMoves td.nm { white-space: normal; min-width: 170px; } #tMoves td.act { white-space: nowrap; } #tMoves .tag.old { display: inline-block; }
+#tMoves .tag.part, .btn.ask { background: var(--warn-bg); color: var(--warn); } .btn.ask { border-color: var(--warn); }
+/* 逆向きの移動の確かめ（0.9.1）: 直す所（元の数）だけを、濃い黄色の枠で目立たせる */
+.mvask { margin-top: 10px; padding: 10px 12px; border: 2px solid var(--focus); border-radius: 10px; background: #fff; }
+.mvask[hidden] { display: none; }
+.mvask .h { margin: 0 0 8px; display: flex; flex-wrap: wrap; gap: 2px 14px; align-items: baseline; font-size: 15px; } .mvask .h span { font-size: 14px; color: var(--sub); }
+.mvbox .tbl table.t tr.mvhit > td { background: #fff7d6; }
+.mvask td { white-space: nowrap; } .mvask td.fx label { display: inline-flex; align-items: center; gap: 6px; }
+.mvask td.fx input { width: 76px; text-align: right; font-size: 17px; font-weight: 700; border: 3px solid var(--focus); background: #fffdf2; }
+.mvask .pick { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 22px; margin-top: 10px; } .mvask .pick > div { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; max-width: 330px; } .mvask .pick span { font-size: 13px; color: var(--sub); }
+@media (min-width: 901px) { .mvbox #tMoves td.act { position: sticky; right: 0; background: #fff; } } /* 列が多いときも、釦は切れない */
+@media (max-width: 640px) { /* 狭い幅は、1件を3段に積む（種類と日 → 店 → 数） */
+  .mvask thead { display: none; } .mvask tbody tr { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 8px; border-bottom: 1px solid var(--line); }
+  .mvask tr.mvhit { background: #fff7d6; } .mvask .tbl table.t tbody tr > td { display: block; padding: 0; border: 0; position: static; } .mvask tbody tr > td:nth-child(3) { flex-basis: 100%; }
+}
+#tMoves tr.zero > td { color: var(--sub); }
 #mvNone { margin-top: 8px; }
 /* 矢印（表の升・入力の箱・飛ぶ札で同じ形）。持ち込みは下向き */
 .mva { fill: var(--mvo); } .in .mva { fill: var(--mvi); }
@@ -287,6 +302,7 @@ dl.g-dl { margin: 6px 0; } dl.g-dl dt { font-weight: 700; margin-top: 10px; } dl
 .g-c-kind { fill: #fff6e0; stroke: #e0b000; stroke-width: 1.5; } .g-c-area { fill: #e9f7ee; stroke: #166534; stroke-width: 1.5; }
 .g-drop { fill: #f8fafc; stroke: #8aa6c8; stroke-width: 2; stroke-dasharray: 8 6; }
 .g-tab { fill: #fff; stroke: #b8c6d6; stroke-width: 1.5; } .g-tabon { fill: var(--brand); stroke: var(--brand); } .g-btnc { fill: var(--brand); stroke: var(--brand); }
+.g-back { fill: #fff; stroke: var(--focus); stroke-width: 2; } .g-hit { fill: #fff7d6; } .g-fix { fill: #fffdf2; stroke: var(--focus); stroke-width: 3; }
 .g-tabsel { fill: #e7eef8; stroke: var(--brand); stroke-width: 1.5; } .g-barbtn { fill: none; stroke: rgba(255,255,255,.7); stroke-width: 1; }
 .g-bar { fill: #d6dde6; stroke: none; } .g-blank { fill: #fff; stroke: #cbd5e1; stroke-dasharray: 4 3; } .g-gray { fill: #e6e6e6; stroke: #b8c6d6; stroke-width: 1; }
 .g-hlm { fill: #ffe066; stroke: none; } .g-delbtn { fill: #fff; stroke: #b42318; stroke-width: 1.5; }

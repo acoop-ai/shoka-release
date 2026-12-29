@@ -8,7 +8,7 @@
   'use strict';
   var C = window.APP_CONFIG || {};
   var S = window.Shoka, NY = window.ShokaNewYear, F = window.ShokaFormSample, FS = window.ShokaFormShan, BK = window.BumonBook, V = window.BumonView, X = window.YakuinXlsx;
-  var APP_BUILD = 'shoka-web-0.8.2'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
+  var APP_BUILD = 'shoka-web-0.9.1'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
   var MB = window.Mitsubachi || null; // ミツバチの部品（_共通/ミツバチ の写し・直すのは正だけ）
   var SESSION_KEY = 'shoka-session-v1';
   // 表の形（PO 2026-12-21）: 店舗向け＝見本 3-1/3-2 の形（店ごとのシート）・本部向け＝バイヤーの進捗リストの縦の形。その人のブラウザが覚え、どの商品群も出力も同じ形
@@ -19,7 +19,7 @@
   var TPL_BASE = '首都圏';
   var WD = ['日', '月', '火', '水', '木', '金', '土'];
   var $ = function (id) { return document.getElementById(id); };
-  var st = { session: '', principal: null, book0: null, book: null, moves: [], moveBad: new Map(), moveLand: new Map(), moveOver: [], view: null, soldMap: null, want: null, soft: false, idx: null, tpl: {}, ledger: new S.Ledger([]), ver: 0, planJans: new Set(), dept: null, planId: null, area: '', start: '', sheet: 0, hist: [], wired: false, pick: new Set(), form: loadForm() };
+  var st = { session: '', principal: null, book0: null, book: null, moves: [], zeros: [], moveBad: new Map(), turned: new Map(), moveLand: new Map(), moveOver: [], view: null, soldMap: null, want: null, soft: false, idx: null, tpl: {}, ledger: new S.Ledger([]), ver: 0, planJans: new Set(), dept: null, planId: null, area: '', start: '', sheet: 0, hist: [], wired: false, pick: new Set(), form: loadForm() };
 
   // ---------- 小さな道具 ----------
   function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
@@ -169,7 +169,7 @@
     st.planJans = S.planJansOf(b); // 旧JAN も
     st.ledger = new S.Ledger(recs.map(function (r) { return S.planView(r, st.planJans); }), S.oldsOf(b), b.since); st.ver++; // 数えるのは、いまの計画の商品だけ（後から計画に足した商品も数える・0.6.5）。旧JAN（計画の本の olds）の数も、その商品の数に足す
     st.book0 = b && Array.isArray(b.plans) && Array.isArray(b.stores) ? b : null; // 元の計画の本。使うのは、店舗間移動を当てた st.book
-    st.moves = ws.moves; applyMoves();
+    st.moves = ws.moves; st.zeros = ws.zeros || []; applyMoves();
     st.planInfo = ws.planInfo || null;
     st.missing = Array.isArray(ws.missing) ? ws.missing : [];
     if (isPO()) renderAdmin();
@@ -1028,7 +1028,7 @@
   function still() { return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); }
   function storeOf(code) { return st.book.stores.find(function (s) { return String(s.code) === String(code); }); }
   function storeName(code) { var s = storeOf(code); return s ? s.short : String(code); }
-  function moveById(id) { return st.moves.find(function (m) { return m.id === id; }); }
+  function moveById(id) { return st.moves.concat(st.zeros).find(function (m) { return m.id === id; }); }
   function moveArea(m) { var s = storeOf(m.from); return s ? s.area : m.area; }
   /** 移動の片方の店が、どの表のどの商品に出るか → { plan, area, jan }。持ち込みは、エリアが違うと別の商品群のことがある（S.landOf・0.6.7） */
   function sideOf(m, side) { var l = side === 'in' ? st.moveLand.get(m.id) : null, s = side === 'in' ? storeOf(m.to) : null; return l || { plan: m.plan, area: s ? s.area : moveArea(m), jan: m.jan }; }
@@ -1039,11 +1039,11 @@
   /** 元の計画の本に、いま使う移動を当てる */
   function applyMoves() {
     var r = S.applyMoves(st.book0, st.moves); st.book = r.book; st.moveOver = r.over; st.moveLand = r.lands; mv.views = new Map();
-    st.moveBad = new Map(r.bad.map(function (x) { return [x.move.id, x.why]; }));
+    st.moveBad = new Map(r.bad.map(function (x) { return [x.move.id, x.why]; })); st.turned = S.turnedMoves(st.book0, st.moves);
   }
   /** 移動が変わった → 当て直して描き直す。表は同じシート・同じ所のまま（店が増えてシートの番号がずれても名前で合わせる） */
-  function setMoves(list) {
-    st.moves = Array.isArray(list) ? list : []; st.want = viewAt(); applyMoves(); st.ver++;
+  function setMoves(r) {
+    st.moves = r.moves || []; st.zeros = r.zeros || []; st.want = viewAt(); applyMoves(); st.ver++;
     st.soft = true; try { renderAll(); } finally { st.soft = false; }
   }
   function viewAt() { var w = $('xlWrap'); var on = $('sheetTabs').querySelector('[aria-pressed="true"]'); return { xl: w.scrollLeft, xt: w.scrollTop, name: on ? on.textContent : '' }; }
@@ -1065,15 +1065,17 @@
     out.left = out.plan - q; return out;
   }
   function anyStoreHere() { return String(st.book.stores.find(function (s) { return s.area === st.area; }).code); }
-  function shownMoves() { return st.moves.filter(function (m) { return mv.all || touches(m, st.planId, st.area); }); }
+  function shownMoves() { return st.moves.concat(st.zeros).filter(function (m) { return mv.all || touches(m, st.planId, st.area); }); }
 
   function renderMove() {
     var p = plan(); if (!p) return;
     var items = moveItems(p), here = st.moves.filter(function (m) { return touches(m, p.id, st.area); }).length;
     $('mvOpen').disabled = !items.length; $('mvWhy').hidden = !!items.length;
     $('mvCnt').textContent = here ? here + '件' : ''; $('mvCnt').hidden = !here;
-    $('cnt-mv').textContent = st.moves.length; $('mvBad').hidden = !st.moveBad.size; $('mvBad').textContent = '確かめが要る移動 ' + st.moveBad.size + '件';
+    var bad = st.moves.filter(function (m) { return st.moveBad.has(m.id) || askable(m); }).length;
+    $('cnt-mv').textContent = st.moves.length; $('mvBad').hidden = !bad; $('mvBad').textContent = '確かめが要る移動 ' + bad + '件';
     if (!items.length) mv.open = false;
+    if (mv.ask && (!mv.open || mv.ask.at !== p.id + '|' + st.area)) closeAsk();
     $('mvBox').hidden = !mv.open; $('mvOpen').setAttribute('aria-expanded', String(mv.open));
     if (!mv.open) return;
     if (!items.some(function (it) { return it.jan === mv.item; })) mv.item = '';
@@ -1130,40 +1132,106 @@
     else if (!d || d < $('mvDate').min || d > $('mvDate').max) miss = ['mvDate', '移動日は ' + md($('mvDate').min) + '〜' + md($('mvDate').max) + ' で入れてください。'];
     else if (!q) miss = ['mvQty', '数を 1 以上の整数で入れてください。']; else if (q > stockOf(it, mv.from).plan) miss = ['mvQty', storeName(mv.from) + 'の計画 ' + int(stockOf(it, mv.from).plan) + '個より多い数は動かせません。'];
     if (miss) { moveSay(esc(miss[1]), true); $(miss[0]).focus(); return; }
-    await sendMove({ plan: p.id, jan: it.jan, from: mv.from, to: mv.to, date: d, qty: q }, '移動しました');
+    var data = { plan: p.id, jan: it.jan, from: mv.from, to: mv.to, date: d, qty: q, back: false };
+    if (!askNew(data)) await sendMove(data, '移動しました');
   }
-  /** 1件を窓口へ。通信が切れて同じ物を送り直すときは、同じ操作番号のまま（2件にならない） */
+  /** 1件を窓口へ。通信が切れて同じ物を送り直すときは、同じ操作番号のまま（2件にならない）。逆向きの移動を、ほかの人が先に入れていたら、書かずに「確かめ」が返る */
   async function sendMove(data, done) {
     var key = JSON.stringify(data); if (mv.key !== key || !mv.rid) { mv.key = key; mv.rid = rid(); }
     mv.busy = true; $('mvAdd').disabled = true; $('mvAdd').textContent = '移動しています…'; $('mvBox').classList.add('going'); moveSay('');
     try {
-      var r = await callGAS('addMove', data, mv.rid); mv.rid = ''; mv.busy = false; $('mvQty').value = '';
-      setMoves(r.moves);
+      var r = await callGAS('addMove', data, mv.rid); mv.rid = ''; mv.busy = false;
+      if (r.state === '確かめ') { setMoves(r); if (!askNew(data)) moveSay('逆向きの移動が、もう入っています。画面を読み込み直してから、もう一度入れてください', true); return; }
+      $('mvQty').value = ''; closeAsk();
+      setMoves(r);
       moveSay('<b>' + esc(done) + '</b>　' + esc(moveText(r.move)) + ' <button type="button" class="btn sm" data-mvsee="' + esc(r.move.id) + '">表で見る</button>');
     } catch (e) { mv.busy = false; moveSay('移動できませんでした（' + esc(e.message) + '）', true); }
     finally { $('mvAdd').textContent = '移動する'; $('mvAdd').disabled = false; $('mvBox').classList.remove('going'); }
   }
   async function cancelMove(id, btn) {
     var m = moveById(id); if (!m || mv.busy) return;
-    mv.busy = true; btn.disabled = true; btn.textContent = '取り消しています…'; var txt = moveText(m); var data = { plan: m.plan, jan: m.jan, from: String(m.from), to: String(m.to), date: m.date, qty: m.qty };
+    mv.busy = true; btn.disabled = true; btn.textContent = '取り消しています…'; var txt = moveText(m), undo = [{ id: id, was: 0, qty: m.qty }];
     try {
-      var r = await callGAS('cancelMove', { id: id }, rid()); mv.busy = false; mv.undo = data; setMoves(r.moves);
+      var r = await callGAS('cancelMove', { id: id }, rid()); mv.busy = false; mv.undo = undo; closeAsk(); setMoves(r);
       moveSay('<b>取り消しました</b>　' + esc(txt) + ' <button type="button" class="btn sm" id="mvUndo">元に戻す</button>');
     } catch (e) { mv.busy = false; btn.disabled = false; btn.textContent = '取り消す'; moveSay('取り消せませんでした（' + esc(e.message) + '）', true); }
   }
+  // ----- 逆向きの移動の確かめと、数の直し（0.9.1・PO 2026-12-29「訂正なのか本当に差し戻しなのかを確認して進められるように」） -----
+  //   mv.ask = { kind: new（いま入れようとした data）| old（入れてある逆向きの移動 id）| fix（一覧の「数を直す」）, rows: [{ id, was, now（打った字）}]＝元の移動, qty: 戻しの数, over: 元の移動に当てきれない数, at }
+  /** 逆向きで、まだ確かめていない移動 */
+  function askable(m) { return st.turned.has(m.id); }
+  /** これから入れる移動が逆向きなら、確かめの箱を出す → 出したか */
+  function askNew(data) { var l = S.backMoves(st.book0, st.moves, data); if (l.length) openAsk('new', l, { data: data, qty: data.qty }); return !!l.length; }
+  function openAsk(kind, list, more) {
+    var a = mv.ask = Object.assign({ kind: kind, at: st.planId + '|' + st.area, rows: list.map(function (x) { return { id: x.move.id, was: x.move.qty, now: String(x.move.qty - x.take) }; }) }, more);
+    a.over = Math.max(0, (a.qty || 0) - sum(list.map(function (x) { return x.take; }))); moveSay(''); renderAsk(); markAsk();
+    $('mvAsk').scrollIntoView({ block: 'nearest' }); var i = $('mvAsk').querySelector('input:not(:disabled)'); if (i) { i.focus(); i.select(); }
+  }
+  function closeAsk() { if (!mv.ask) return; mv.ask = null; $('mvAsk').hidden = true; $('mvAsk').innerHTML = ''; markAsk(); }
+  /** 下の一覧の、元の移動の行にも色を付ける */
+  function markAsk() { var ids = mv.ask ? mv.ask.rows.map(function (r) { return r.id; }) : []; document.querySelectorAll('#tMoves tr[data-mv]').forEach(function (tr) { tr.classList.toggle('mvhit', ids.indexOf(tr.getAttribute('data-mv')) >= 0); }); }
+  function moveWay(m) { return '<span class="mvk out">' + esc(moveStore(m, 'out')) + '</span> → <span class="mvk in">' + esc(moveStore(m, 'in')) + '</span>'; }
+  function moveAt(m) { return esc(String(m.at || '').slice(5, 16).replace(/-/g, '/')); }
+  function renderAsk() {
+    var a = mv.ask, first = moveById(a.rows[0].id), it = moveItemOf(first), n = a.kind === 'new' ? a.data : a.kind === 'old' ? moveById(a.id) : null, off = a.kind === 'old' && !n.can;
+    $('mvAsk').innerHTML = '<p class="h">' + (n ? '<b>逆向きの移動が、もう入っています。数の直しですか？　本当に戻しましたか？</b>' : '<b>正しい数に直してください</b>') + '<span>' + esc(it ? it.name : first.name) + '</span></p>' +
+      '<div class="tbl fit"><table class="t"><thead><tr><th></th><th>移動日</th><th>持ち出し → 持ち込み</th><th class="num">数</th><th>入れた日時</th></tr></thead><tbody>' + a.rows.map(function (r, i) {
+        var m = moveById(r.id);
+        return '<tr class="mvhit"><td>元の移動</td><td>' + md(m.date) + '</td><td>' + moveWay(m) + '</td><td class="num fx"><label>' + int(m.qty) + ' → <input type="text" inputmode="numeric" maxlength="5" autocomplete="off" data-askq="' + i + '" value="' + esc(r.now) + '" aria-label="' + esc(moveText(m)) + ' の正しい数"> 個</label></td><td>' + moveAt(m) + '</td></tr>';
+      }).join('') + (n ? '<tr><td>' + (a.kind === 'new' ? 'いま入れる分' : '逆向きの移動') + '</td><td>' + md(n.date) + '</td><td>' + moveWay(n) + '</td><td class="num">' + int(n.qty) + ' 個</td><td>' + (a.kind === 'new' ? '' : moveAt(n)) + '</td></tr>' : '') + '</tbody></table></div>' +
+      '<div class="pick"><div><button type="button" class="btn main" data-ask="fix"></button><span id="mvAskFix"></span></div>' + (n ? '<div><button type="button" class="btn" data-ask="back"' + (off ? ' disabled' : '') + '>本当に戻した</button><span>' + (a.kind === 'new' ? '元の移動は残して、' + int(n.qty) + '個を入れます' : off ? '選べるのは、これを入れた本人と管理者だけです' : '2つとも、このまま残します') + '</span></div>' : '') + '<div><button type="button" class="btn sm" data-ask="no">やめる</button></div></div>';
+    $('mvAsk').hidden = false; askLabel();
+  }
+  /** 打ってある数 → 直す中身（正しくない・変わっていないなら null） */
+  function askChanges() {
+    var a = mv.ask, bad = a.rows.some(function (r) { return !/^\d{1,5}$/.test(r.now.trim()); }); if (bad) return null;
+    var l = a.rows.map(function (r) { return { id: r.id, was: r.was, qty: Number(r.now) }; }).filter(function (c) { return c.was !== c.qty; }); if (!l.length) return null;
+    return a.kind === 'old' ? l.concat([{ id: a.id, was: moveById(a.id).qty, qty: a.over }]) : l;
+  }
+  /** 釦に、押すと何になるかを書く */
+  function askLabel() {
+    var a = mv.ask, b = $('mvAsk').querySelector('[data-ask="fix"]'), l = askChanges(), mine = (l || []).filter(function (c) { return c.id !== a.id; }), c = mine[0]; b.disabled = !l;
+    b.textContent = !l ? '元の数を直す' : mine.length > 1 ? '元の ' + mine.length + '件を直す' : '元の数を ' + int(c.was) + ' → ' + int(c.qty) + ' に直す';
+    $('mvAskFix').textContent = a.kind === 'fix' ? '' : a.kind === 'old' ? '逆向きの ' + int(moveById(a.id).qty) + '個は ' + int(a.over) + '個に直します' : 'いまの ' + int(a.qty) + '個は入れません' + (a.over ? '。多い分の ' + int(a.over) + '個は、直したあとに入れてください' : '');
+  }
+  async function sendFix(changes, done, btn) {
+    if (mv.busy) return; mv.busy = true; var a = mv.ask, over = a && a.kind === 'new' ? a.over : 0, say = changes.filter(function (c) { return !a || c.id !== a.id; }).map(function (c) { var m = moveById(c.id); return m ? moveText(m).replace(int(m.qty) + '個（', int(c.was) + ' → ' + int(c.qty) + '個（') : ''; }).filter(Boolean).join('・');
+    var bs = document.querySelectorAll('#mvAsk button, #mvUndo'), b = a ? $('mvAsk').querySelector('[data-ask="fix"]') : btn, was = b.textContent; bs.forEach(function (x) { x.disabled = true; }); b.disabled = true; b.textContent = a ? '直しています…' : '戻しています…';
+    try {
+      var r = await callGAS('fixMoves', { changes: changes }, rid()); mv.busy = false; if (a && a.kind === 'new') $('mvQty').value = over || ''; closeAsk(); setMoves(r);
+      if (r.state === '変わった') { moveSay('ほかの人が先に直していました。いまの数に替えたので、もう一度確かめてください。', true); return; }
+      mv.undo = changes.map(function (c) { return { id: c.id, was: c.qty, qty: c.was }; });
+      moveSay('<b>' + esc(done) + '</b>　' + esc(say) + (a ? ' <button type="button" class="btn sm" id="mvUndo">元に戻す</button>' : ''));
+    } catch (e) { mv.busy = false; bs.forEach(function (x) { x.disabled = false; }); b.disabled = false; b.textContent = was; moveSay('直せませんでした（' + esc(e.message) + '）', true); }
+  }
+  /** 入れてある逆向きの移動を「本当に戻した」にする */
+  async function keepBack(id, btn) {
+    if (mv.busy) return; mv.busy = true; btn.disabled = true; btn.textContent = '残しています…'; var m = moveById(id), txt = moveText(m);
+    try { var r = await callGAS('markBack', { id: id, back: true }, rid()); mv.busy = false; closeAsk(); setMoves(r); moveSay('<b>戻した移動として残しました</b>　' + esc(txt)); }
+    catch (e) { mv.busy = false; btn.disabled = false; btn.textContent = '本当に戻した'; moveSay('残せませんでした（' + esc(e.message) + '）', true); }
+  }
+  function clickAsk(b) {
+    var a = mv.ask, k = b.getAttribute('data-ask'); if (!a || mv.busy) return;
+    if (k === 'no') { closeAsk(); return; }
+    if (k === 'fix') { var l = askChanges(); if (l) sendFix(l, '直しました'); return; }
+    if (a.kind === 'old') keepBack(a.id, b); else sendMove(Object.assign({}, a.data, { back: true }), '戻した分を入れました');
+  }
+  /** 直した記録（窓口の「2026-12-29 12:50:11 30→12 だれ」）→ 一覧に出す字 */
+  function fixText(m) { var x = /^\d{4}-(\d\d)-(\d\d) (\d\d:\d\d):\d\d (\d+)→(\d+)(?: (.+))?$/.exec(m.fix || ''); return x ? x[1] + '/' + x[2] + ' ' + x[3] + ' に ' + int(Number(x[4])) + ' → ' + int(Number(x[5])) + (x[6] ? '（' + x[6] + '）' : '') : ''; }
+
   function renderMoveList() {
-    var list = shownMoves().sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : a.at < b.at ? 1 : -1; }); var other = st.moves.length - (mv.all ? 0 : list.length);
-    $('mvAllBox').hidden = !st.moves.length || (!mv.all && !other); $('mvAll').textContent = mv.all ? 'この商品群だけにする' : 'ほかの商品群・エリアの移動も出す（' + other + '件）'; $('mvAll').setAttribute('aria-pressed', String(mv.all));
+    var list = shownMoves().sort(function (a, b) { return a.zero !== b.zero ? (a.zero ? 1 : -1) : askable(a) !== askable(b) ? (askable(a) ? -1 : 1) : a.date < b.date ? 1 : a.date > b.date ? -1 : a.at < b.at ? 1 : -1; }); var every = st.moves.length + st.zeros.length, other = every - list.length;
+    $('mvAllBox').hidden = !every || (!mv.all && !other); $('mvAll').textContent = mv.all ? 'この商品群だけにする' : 'ほかの商品群・エリアの移動も出す（' + other + '件）'; $('mvAll').setAttribute('aria-pressed', String(mv.all));
     $('mvList').hidden = !list.length; $('mvNone').hidden = !!list.length;
     if (!list.length) { $('tMoves').innerHTML = ''; return; }
     $('tMoves').innerHTML = '<thead><tr><th>移動日</th>' + (mv.all ? '<th>商品群</th><th>エリア</th>' : '') + '<th>商品</th><th>持ち出し → 持ち込み</th><th class="num">数</th><th>入れた日時</th><th></th></tr></thead><tbody>' + list.map(function (m) {
       var p = planById(m.plan), it = moveItemOf(m), why = st.moveBad.get(m.id);
-      return '<tr><td>' + md(m.date) + '</td>' + (mv.all ? '<td>' + esc(p ? p.dept + ' ' + p.name : m.plan) + '</td><td>' + esc(moveArea(m) + (crosses(m) ? ' → ' + sideOf(m, 'in').area : '')) + '</td>' : '') + '<td>' + esc(it ? it.name : m.name) + (why ? '<span class="tag ng">数に入っていません: ' + esc(why) + '</span>' : '') + '</td>' +
-        '<td><span class="mvk out">' + esc(moveStore(m, 'out')) + '</span> → <span class="mvk in">' + esc(moveStore(m, 'in')) + '</span></td><td class="num">' + int(m.qty) + '</td><td>' + esc(String(m.at || '').slice(5, 16).replace(/-/g, '/')) + (m.by ? '<span class="old">' + esc(m.mine ? '自分' : m.by) + '</span>' : '') + '</td>' +
-        '<td class="act">' + (why ? '' : '<button type="button" class="btn sm" data-mvsee="' + esc(m.id) + '">表で見る</button> ') + (m.mine || isPO() ? '<button type="button" class="btn sm del" data-mvdel="' + esc(m.id) + '">取り消す</button>' : '') + '</td></tr>';
-    }).join('') + '</tbody>';
+      return '<tr data-mv="' + esc(m.id) + '"' + (m.zero ? ' class="zero"' : '') + '><td>' + md(m.date) + '</td>' + (mv.all ? '<td>' + esc(p ? p.dept + ' ' + p.name : m.plan) + '</td><td>' + esc(moveArea(m) + (crosses(m) ? ' → ' + sideOf(m, 'in').area : '')) + '</td>' : '') + '<td class="nm">' + esc(it ? it.name : m.name) + (why ? '<span class="tag ng">数に入っていません: ' + esc(why) + '</span>' : m.zero ? '<span class="tag old">0個に直した分</span>' : askable(m) ? '<span class="tag part">逆向きの移動</span>' : m.back ? '<span class="tag old">戻した分</span>' : '') + '</td>' +
+        '<td>' + moveWay(m) + '</td><td class="num">' + (m.zero ? 0 : int(m.qty)) + '</td><td>' + moveAt(m) + (m.by ? '<span class="old">' + esc(m.mine ? '自分' : m.by) + '</span>' : '') + (fixText(m) ? '<span class="old">直し ' + esc(fixText(m)) + '</span>' : '') + '</td>' +
+        '<td class="act">' + (m.zero ? '<button type="button" class="btn sm" data-mvre="' + esc(m.id) + '">元に戻す</button>' : (why ? '' : '<button type="button" class="btn sm" data-mvsee="' + esc(m.id) + '">表で見る</button> ') + (askable(m) ? '<button type="button" class="btn sm ask" data-mvask="' + esc(m.id) + '">確かめる</button> ' : '<button type="button" class="btn sm" data-mvfix="' + esc(m.id) + '">数を直す</button> ') + (m.can ? '<button type="button" class="btn sm del" data-mvdel="' + esc(m.id) + '">取り消す</button>' : '')) + '</td></tr>';
+    }).join('') + '</tbody>'; markAsk();
   }
-  function openMove(open) { mv.open = open === undefined ? !mv.open : open; moveSay(''); renderMove(); }
+  function openMove(open) { mv.open = open === undefined ? !mv.open : open; moveSay(''); closeAsk(); renderMove(); }
 
   // ----- 表の中の矢印 -----
   /** 移動の升（その商品×移動日・表に無い日なら日の列の初め） */
@@ -1291,14 +1359,19 @@
     $('mvOpen').onclick = function () { openMove(); }; $('mvClose').onclick = function () { openMove(false); $('mvOpen').focus(); };
     $('mvBad').onclick = function () { mv.all = true; openMove(true); };
     $('mvNav').onclick = function (e) { e.preventDefault(); if (!$('mvOpen').disabled) openMove(true); jumpTo('mvOpen'); closeSide(); };
-    $('mvItem').onchange = function () { mv.item = $('mvItem').value; renderStores(); };
-    $('mvFrom').onchange = function () { mv.from = $('mvFrom').value; renderStores(); }; $('mvTo').onchange = function () { mv.to = $('mvTo').value; renderStores(); };
-    $('mvDate').onchange = renderStores; $('mvQty').oninput = preview;
+    $('mvItem').onchange = function () { mv.item = $('mvItem').value; closeAsk(); renderStores(); };
+    $('mvFrom').onchange = function () { mv.from = $('mvFrom').value; closeAsk(); renderStores(); }; $('mvTo').onchange = function () { mv.to = $('mvTo').value; closeAsk(); renderStores(); };
+    $('mvDate').onchange = function () { closeAsk(); renderStores(); }; $('mvQty').oninput = function () { closeAsk(); preview(); };
+    $('mvAsk').oninput = function (e) { var i = e.target.getAttribute('data-askq'); if (mv.ask && i !== null) { mv.ask.rows[Number(i)].now = e.target.value; askLabel(); } };
     $('mvQty').onkeydown = function (e) { if (e.key === 'Enter' && !e.isComposing) addMove(); };
     $('mvAdd').onclick = addMove; $('mvAll').onclick = function () { mv.all = !mv.all; renderMoveList(); };
     $('mvBox').addEventListener('click', function (e) {
-      var s = e.target.closest('[data-mvsee]'), d = e.target.closest('[data-mvdel]');
-      if (s) { var m = moveById(s.getAttribute('data-mvsee')), i = m && sideOf(m, 'in'); goMove(m, m && crosses(m) && i.plan === st.planId && i.area === st.area ? 'in' : 'out', s); } else if (d) cancelMove(d.getAttribute('data-mvdel'), d); else if (e.target.closest('#mvUndo') && !mv.busy) sendMove(mv.undo, '元に戻しました');
+      var s = e.target.closest('[data-mvsee]'), d = e.target.closest('[data-mvdel]'), k = e.target.closest('[data-ask]'), o = e.target.closest('[data-mvask]'), f = e.target.closest('[data-mvfix]'), z = e.target.closest('[data-mvre]'), u = e.target.closest('#mvUndo');
+      if (k) { clickAsk(k); return; }
+      if (o) { var t = moveById(o.getAttribute('data-mvask')); openAsk('old', st.turned.get(t.id), { id: t.id, qty: t.qty }); return; }
+      if (z) { var y = moveById(z.getAttribute('data-mvre')); closeAsk(); sendFix([{ id: y.id, was: 0, qty: y.qty }], '元に戻しました', z); return; }
+      if (f) { openAsk('fix', [{ move: moveById(f.getAttribute('data-mvfix')), take: 0 }], {}); return; }
+      if (s) { var m = moveById(s.getAttribute('data-mvsee')), i = m && sideOf(m, 'in'); goMove(m, m && crosses(m) && i.plan === st.planId && i.area === st.area ? 'in' : 'out', s); } else if (d) cancelMove(d.getAttribute('data-mvdel'), d); else if (u) { closeAsk(); sendFix(mv.undo, '元に戻しました', u); }
     });
     wireAlerts();
     var w = $('xlWrap'), tip = $('mvTip');
