@@ -184,7 +184,7 @@ label.ck input { width: 18px; height: 18px; }
 .mvgo { display: flex; align-items: center; gap: 8px; }
 .mvwarn, .mvmsg { margin: 8px 0 0; font-size: 14px; } .mvwarn { color: var(--warn); font-weight: 600; } .mvwarn.ng, .mvmsg.ng { color: var(--ng); font-weight: 600; } .mvwarn:empty, .mvmsg:empty { display: none; }
 .mvbox .tbl.box { margin-top: 10px; max-height: 300px; } .mvallp { margin: 8px 0 0; } .mvallp[hidden] { display: none; }
-#tMoves .tag { margin-left: 8px; } #tMoves .old { display: block; font-size: 12px; color: var(--sub); white-space: normal; max-width: 215px; overflow-wrap: anywhere; } #tMoves td.nm { white-space: normal; min-width: 170px; } #tMoves td.act { white-space: nowrap; } #tMoves .tag.old { display: inline-block; }
+#tMoves .tag { margin-left: 8px; } #tMoves .who, .mvask .who { display: block; } #tMoves .old { display: block; font-size: 12px; color: var(--sub); white-space: normal; max-width: 215px; overflow-wrap: anywhere; } #tMoves td.nm { white-space: normal; min-width: 170px; } #tMoves td.act { white-space: nowrap; } #tMoves .tag.old { display: inline-block; }
 #tMoves .tag.part, .btn.ask { background: var(--warn-bg); color: var(--warn); } .btn.ask { border-color: var(--warn); }
 /* 逆向きの移動の確かめ（0.9.1）: 直す所（元の数）だけを、濃い黄色の枠で目立たせる */
 .mvask { margin-top: 10px; padding: 10px 12px; border: 2px solid var(--focus); border-radius: 10px; background: #fff; }

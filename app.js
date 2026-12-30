@@ -8,7 +8,7 @@
   'use strict';
   var C = window.APP_CONFIG || {};
   var S = window.Shoka, NY = window.ShokaNewYear, F = window.ShokaFormSample, FS = window.ShokaFormShan, BK = window.BumonBook, V = window.BumonView, X = window.YakuinXlsx;
-  var APP_BUILD = 'shoka-web-0.9.1'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
+  var APP_BUILD = 'shoka-web-0.9.2'; // 画面の版（公開のたびに上げる・index.html の ?v= とそろえる）
   var MB = window.Mitsubachi || null; // ミツバチの部品（_共通/ミツバチ の写し・直すのは正だけ）
   var SESSION_KEY = 'shoka-session-v1';
   // 表の形（PO 2026-12-21）: 店舗向け＝見本 3-1/3-2 の形（店ごとのシート）・本部向け＝バイヤーの進捗リストの縦の形。その人のブラウザが覚え、どの商品群も出力も同じ形
@@ -1171,11 +1171,12 @@
   /** 下の一覧の、元の移動の行にも色を付ける */
   function markAsk() { var ids = mv.ask ? mv.ask.rows.map(function (r) { return r.id; }) : []; document.querySelectorAll('#tMoves tr[data-mv]').forEach(function (tr) { tr.classList.toggle('mvhit', ids.indexOf(tr.getAttribute('data-mv')) >= 0); }); }
   function moveWay(m) { return '<span class="mvk out">' + esc(moveStore(m, 'out')) + '</span> → <span class="mvk in">' + esc(moveStore(m, 'in')) + '</span>'; }
-  function moveAt(m) { return esc(String(m.at || '').slice(5, 16).replace(/-/g, '/')); }
+  /** 入れた日時と、入れた人（苗字＋略式の役職・PO 2026-12-30） */
+  function moveAt(m) { return esc(String(m.at || '').slice(5, 16).replace(/-/g, '/')) + (m.by ? '<span class="who">' + esc(m.mine ? '自分' : m.by) + '</span>' : ''); }
   function renderAsk() {
     var a = mv.ask, first = moveById(a.rows[0].id), it = moveItemOf(first), n = a.kind === 'new' ? a.data : a.kind === 'old' ? moveById(a.id) : null, off = a.kind === 'old' && !n.can;
     $('mvAsk').innerHTML = '<p class="h">' + (n ? '<b>逆向きの移動が、もう入っています。数の直しですか？　本当に戻しましたか？</b>' : '<b>正しい数に直してください</b>') + '<span>' + esc(it ? it.name : first.name) + '</span></p>' +
-      '<div class="tbl fit"><table class="t"><thead><tr><th></th><th>移動日</th><th>持ち出し → 持ち込み</th><th class="num">数</th><th>入れた日時</th></tr></thead><tbody>' + a.rows.map(function (r, i) {
+      '<div class="tbl fit"><table class="t"><thead><tr><th></th><th>移動日</th><th>持ち出し → 持ち込み</th><th class="num">数</th><th>入れた日時・人</th></tr></thead><tbody>' + a.rows.map(function (r, i) {
         var m = moveById(r.id);
         return '<tr class="mvhit"><td>元の移動</td><td>' + md(m.date) + '</td><td>' + moveWay(m) + '</td><td class="num fx"><label>' + int(m.qty) + ' → <input type="text" inputmode="numeric" maxlength="5" autocomplete="off" data-askq="' + i + '" value="' + esc(r.now) + '" aria-label="' + esc(moveText(m)) + ' の正しい数"> 個</label></td><td>' + moveAt(m) + '</td></tr>';
       }).join('') + (n ? '<tr><td>' + (a.kind === 'new' ? 'いま入れる分' : '逆向きの移動') + '</td><td>' + md(n.date) + '</td><td>' + moveWay(n) + '</td><td class="num">' + int(n.qty) + ' 個</td><td>' + (a.kind === 'new' ? '' : moveAt(n)) + '</td></tr>' : '') + '</tbody></table></div>' +
@@ -1224,10 +1225,10 @@
     $('mvAllBox').hidden = !every || (!mv.all && !other); $('mvAll').textContent = mv.all ? 'この商品群だけにする' : 'ほかの商品群・エリアの移動も出す（' + other + '件）'; $('mvAll').setAttribute('aria-pressed', String(mv.all));
     $('mvList').hidden = !list.length; $('mvNone').hidden = !!list.length;
     if (!list.length) { $('tMoves').innerHTML = ''; return; }
-    $('tMoves').innerHTML = '<thead><tr><th>移動日</th>' + (mv.all ? '<th>商品群</th><th>エリア</th>' : '') + '<th>商品</th><th>持ち出し → 持ち込み</th><th class="num">数</th><th>入れた日時</th><th></th></tr></thead><tbody>' + list.map(function (m) {
+    $('tMoves').innerHTML = '<thead><tr><th>移動日</th>' + (mv.all ? '<th>商品群</th><th>エリア</th>' : '') + '<th>商品</th><th>持ち出し → 持ち込み</th><th class="num">数</th><th>入れた日時・人</th><th></th></tr></thead><tbody>' + list.map(function (m) {
       var p = planById(m.plan), it = moveItemOf(m), why = st.moveBad.get(m.id);
       return '<tr data-mv="' + esc(m.id) + '"' + (m.zero ? ' class="zero"' : '') + '><td>' + md(m.date) + '</td>' + (mv.all ? '<td>' + esc(p ? p.dept + ' ' + p.name : m.plan) + '</td><td>' + esc(moveArea(m) + (crosses(m) ? ' → ' + sideOf(m, 'in').area : '')) + '</td>' : '') + '<td class="nm">' + esc(it ? it.name : m.name) + (why ? '<span class="tag ng">数に入っていません: ' + esc(why) + '</span>' : m.zero ? '<span class="tag old">0個に直した分</span>' : askable(m) ? '<span class="tag part">逆向きの移動</span>' : m.back ? '<span class="tag old">戻した分</span>' : '') + '</td>' +
-        '<td>' + moveWay(m) + '</td><td class="num">' + (m.zero ? 0 : int(m.qty)) + '</td><td>' + moveAt(m) + (m.by ? '<span class="old">' + esc(m.mine ? '自分' : m.by) + '</span>' : '') + (fixText(m) ? '<span class="old">直し ' + esc(fixText(m)) + '</span>' : '') + '</td>' +
+        '<td>' + moveWay(m) + '</td><td class="num">' + (m.zero ? 0 : int(m.qty)) + '</td><td>' + moveAt(m) + (fixText(m) ? '<span class="old">直し ' + esc(fixText(m)) + '</span>' : '') + '</td>' +
         '<td class="act">' + (m.zero ? '<button type="button" class="btn sm" data-mvre="' + esc(m.id) + '">元に戻す</button>' : (why ? '' : '<button type="button" class="btn sm" data-mvsee="' + esc(m.id) + '">表で見る</button> ') + (askable(m) ? '<button type="button" class="btn sm ask" data-mvask="' + esc(m.id) + '">確かめる</button> ' : '<button type="button" class="btn sm" data-mvfix="' + esc(m.id) + '">数を直す</button> ') + (m.can ? '<button type="button" class="btn sm del" data-mvdel="' + esc(m.id) + '">取り消す</button>' : '')) + '</td></tr>';
     }).join('') + '</tbody>'; markAsk();
   }
